@@ -16,6 +16,7 @@ import type {
   DashboardServersResponse,
   DashboardToolGroup,
   DashboardToolGroupsResponse,
+  DashboardToolSyncResponse,
   DashboardTool,
   DashboardToolsResponse,
 } from "@/lib/types";
@@ -138,6 +139,16 @@ function shortVersion(version?: string) {
 
 function transportLabel(value?: string) {
   return value ? value.split("_").join(" ") : "unknown";
+}
+
+function toolSyncSummary(result: DashboardToolSyncResponse) {
+  const added = result.tools_added.length;
+  const updated = result.tools_updated.length;
+  const removed = result.tools_removed.length;
+  if (added + updated + removed === 0) {
+    return `${result.name} is already in sync with its upstream.`;
+  }
+  return `${result.name} synced: ${added} added, ${updated} updated, ${removed} removed.`;
 }
 
 function toolDescription(tool: DashboardTool) {
@@ -605,13 +616,18 @@ export default function App() {
     return Boolean(busyKeys[key]);
   }
 
-  async function runMutation(key: string, action: () => Promise<void>, successMessage: string) {
+  async function runMutation(
+    key: string,
+    action: () => Promise<void>,
+    successMessage: string | (() => string),
+  ) {
     setFeedback(null);
     setBusy(key, true);
     try {
       await action();
       await loadDashboardData(true);
-      setFeedback({ tone: "success", message: successMessage });
+      const message = typeof successMessage === "function" ? successMessage() : successMessage;
+      setFeedback({ tone: "success", message });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Request failed";
       setFeedback({ tone: "error", message });
@@ -823,6 +839,17 @@ export default function App() {
         await api.setServerEnabled(server.name, nextEnabled);
       },
       `${server.name} ${nextEnabled ? "enabled" : "disabled"}.`,
+    );
+  }
+
+  async function syncServerTools(server: DashboardServer) {
+    let summary = "";
+    await runMutation(
+      `server-sync:${server.name}`,
+      async () => {
+        summary = toolSyncSummary(await api.syncServerTools(server.name));
+      },
+      () => summary,
     );
   }
 
@@ -1048,6 +1075,17 @@ export default function App() {
                                   </div>
                                   <div className="server-meta-cell server-tool-count">
                                     <strong>{server.tool_count} tools</strong>
+                                  </div>
+                                  <div className="server-meta-cell">
+                                    <button
+                                      className="secondary-action server-action-button"
+                                      disabled={isBusy(`server-sync:${server.name}`)}
+                                      onClick={() => void syncServerTools(server)}
+                                      title="Read the server's current tool list from its upstream"
+                                      type="button"
+                                    >
+                                      {isBusy(`server-sync:${server.name}`) ? "Syncing..." : "Sync tools"}
+                                    </button>
                                   </div>
                                   <div className="server-meta-cell">
                                     <button

@@ -511,6 +511,15 @@ mcpjungle deregister filesystem
 
 Once removed, this mcp server and its tools are no longer available to you or your MCP clients.
 
+### Syncing a server's tools
+The tool list of a MCP server is read when the server is registered. If the server adds, changes or removes tools later, bring the registry up to date without registering it again:
+
+```bash
+mcpjungle sync calculator
+```
+
+Tools the server added are registered, tools it changed are refreshed and tools it removed are deregistered. The enabled or disabled state of your existing tools is kept. Prompts and resources are not synced.
+
 ### Configuring a custom registry URL
 
 By default, the CLI connects to the mcpjungle server at `http://127.0.0.1:8000`.

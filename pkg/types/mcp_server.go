@@ -114,6 +114,19 @@ type EnableDisableServerResult struct {
 	PromptsAffected []string `json:"prompts_affected"`
 }
 
+// ToolSyncResult represents the result of reading an MCP server's tool list from
+// its upstream and bringing the registry in line with it.
+type ToolSyncResult struct {
+	// Name is the name of the server whose tools were synced
+	Name string `json:"name"`
+	// ToolsAdded lists the tools that were found upstream but were not registered yet
+	ToolsAdded []string `json:"tools_added"`
+	// ToolsUpdated lists the registered tools whose upstream definition changed
+	ToolsUpdated []string `json:"tools_updated"`
+	// ToolsRemoved lists the registered tools that no longer exist upstream
+	ToolsRemoved []string `json:"tools_removed"`
+}
+
 // ValidateTransport validates the input string and returns the corresponding model.McpServerTransport.
 // It returns an error if the input is invalid or empty.
 func ValidateTransport(input string) (McpServerTransport, error) {

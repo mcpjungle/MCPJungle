@@ -288,6 +288,7 @@ func (s *Server) setupRouter() (*gin.Engine, error) {
 		adminAPI.DELETE("/servers/:name", s.deregisterServerHandler())
 		adminAPI.POST("/servers/:name/enable", s.enableServerHandler())
 		adminAPI.POST("/servers/:name/disable", s.disableServerHandler())
+		adminAPI.POST("/servers/:name/sync", s.syncServerToolsHandler())
 
 		// this endpoint is restricted to admins only because it can potentially expose sensitive information
 		// like bearer tokens.
@@ -366,6 +367,7 @@ func (s *Server) setupRouter() (*gin.Engine, error) {
 			dashboardAPI.GET("/oauth/session/:id", s.dashboardOAuthSessionHandler())
 			dashboardAPI.DELETE("/servers/:name", s.dashboardDeleteServerHandler())
 			dashboardAPI.PATCH("/servers/:name/enabled", s.dashboardSetServerEnabledHandler())
+			dashboardAPI.POST("/servers/:name/sync", s.syncServerToolsHandler())
 			dashboardAPI.GET("/tools", s.dashboardToolsHandler())
 			dashboardAPI.PATCH("/tools/:name/enabled", s.dashboardSetToolEnabledHandler())
 			dashboardAPI.GET("/tool-groups", s.dashboardToolGroupsHandler())

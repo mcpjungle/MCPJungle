@@ -272,6 +272,18 @@ func (s *Server) disableServerHandler() gin.HandlerFunc {
 	}
 }
 
+func (s *Server) syncServerToolsHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		result, err := s.mcpService.SyncServerTools(c, c.Param("name"))
+		if err != nil {
+			handleServiceError(c, err)
+			return
+		}
+
+		c.JSON(http.StatusOK, result)
+	}
+}
+
 // getServerConfigsHandler returns the configurations of all registered MCP servers.
 // This is different from listServersHandler because it returns the complete configuration of each server
 // used to register them, including potentially sensitive information.

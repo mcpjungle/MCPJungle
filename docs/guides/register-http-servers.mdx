@@ -176,6 +176,16 @@ mcpjungle deregister deepwiki
 
 Deregistering removes the server and all the tools, prompts, and resources it provided. They are no longer accessible by clients using mcpjungle.
 
+## Sync a server's tools
+
+If the server adds or changes tools after you registered it, bring the registry up to date without registering it again:
+
+```bash
+mcpjungle sync deepwiki
+```
+
+The command keeps the enabled or disabled state of your existing tools. See [Tools and prompts](/guides/tools-and-prompts) for what it covers.
+
 ## Related pages
 
 <CardGroup cols={2}>

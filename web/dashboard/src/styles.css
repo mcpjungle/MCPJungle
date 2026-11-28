@@ -562,7 +562,7 @@ button:disabled {
   grid-template-columns: minmax(260px, 1fr) auto;
   align-items: center;
   gap: 20px;
-  min-width: 790px;
+  min-width: 908px;
   width: 100%;
 }
 
@@ -603,7 +603,7 @@ button:disabled {
 
 .server-row-meta {
   display: grid;
-  grid-template-columns: 160px 100px 80px 90px 36px;
+  grid-template-columns: 160px 100px 80px 110px 90px 36px;
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
@@ -1370,11 +1370,11 @@ button:disabled {
   }
 
   .server-row-layout {
-    min-width: 790px;
+    min-width: 908px;
   }
 
   .server-row-meta {
-    grid-template-columns: 160px 100px 80px 90px 36px;
+    grid-template-columns: 160px 100px 80px 110px 90px 36px;
   }
 
   .nav-list {

@@ -64,6 +64,22 @@ You can also invoke through a Tool Group context:
 mcpjungle invoke filesystem__read_file --group claude-tools --input '{"path": "README.md"}'
 ```
 
+## Sync a server's tools after its upstream changes
+
+Mcpjungle reads a server's tool list when the server is registered. If the server later adds, changes, or removes tools, that list is out of date until you sync it:
+
+```bash
+mcpjungle sync deepwiki
+```
+
+The command reads the current tool list from the server and updates the registry. Tools the server added are registered, tools it changed are refreshed, and tools it removed are deregistered. The enabled or disabled state of your existing tools is kept.
+
+The Dashboard offers the same action: open **Servers** and select **Sync tools** on the server's row.
+
+<Note>
+  Syncing covers tools only. If the server changed its prompts or resources, register it again with `mcpjungle register --force`. Registering a server again resets the enabled state of its tools, so syncing is the better choice whenever only tools changed.
+</Note>
+
 ## Prompts
 
 Mcpjungle supports [MCP Prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts). If a registered server exposes prompts, Mcpjungle registers them alongside that server's tools.
@@ -148,6 +164,7 @@ mcpjungle enable prompt context7
 ## Operational notes
 
 - Disabling a server or tool does not remove its registration.
+- A server's tool list is read when the server is registered. Run `mcpjungle sync <server>` after the server's tools change.
 - Deregister a server if you want to remove it permanently.
 
 ## Related pages

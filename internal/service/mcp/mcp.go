@@ -39,6 +39,11 @@ type MCPService struct {
 	toolInstances map[string]mcp.Tool
 	mu            sync.RWMutex
 
+	// toolSyncMu serializes tool syncs. Two syncs of one server running at the
+	// same time would both compare against the same registered tools and
+	// register the same new tool twice.
+	toolSyncMu sync.Mutex
+
 	// toolDeletionCallback is a callback that gets invoked when one or more tools is removed
 	// (deregistered or disabled) from mcpjungle.
 	toolDeletionCallback ToolDeletionCallback

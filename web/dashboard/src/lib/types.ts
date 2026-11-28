@@ -186,6 +186,13 @@ export interface DashboardRegisterServerResponse {
   authorization_required?: DashboardOAuthAuthorizationRequired;
 }
 
+export interface DashboardToolSyncResponse {
+  name: string;
+  tools_added: string[];
+  tools_updated: string[];
+  tools_removed: string[];
+}
+
 export interface DashboardOAuthSessionResponse {
   session_id: string;
   status: "pending" | "completed" | "failed" | "expired";
