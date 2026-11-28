@@ -13,8 +13,6 @@ import (
 )
 
 func TestRunInvokeToolAcceptsToolFromIncludedServer(t *testing.T) {
-	t.Parallel()
-
 	const toolName = "host-readonly__host_ollama_health"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -61,4 +59,3 @@ func TestRunInvokeToolAcceptsToolFromIncludedServer(t *testing.T) {
 		t.Fatalf("expected tool response in output, got %q", out.String())
 	}
 }
-
