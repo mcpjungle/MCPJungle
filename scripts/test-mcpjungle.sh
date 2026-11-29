@@ -890,7 +890,13 @@ cat > "$GROUP_CONFIG" <<EOF
   "description": "Curated integration test tools",
   "included_tools": [
     "context7__resolve-library-id",
-    "oauthsrv__echo"
+    "oauthsrv__echo",
+    "filesystem__read_file"
+  ],
+  "included_servers": ["filesystem"],
+  "excluded_tools": [
+    "filesystem__read_file",
+    "filesystem__list_directory"
   ]
 }
 EOF
@@ -920,12 +926,50 @@ if [[ "$GROUP_TOOLS_OUTPUT" != *"context7__resolve-library-id"* || "$GROUP_TOOLS
   exit 1
 fi
 
+if [[ "$GROUP_TOOLS_OUTPUT" != *"filesystem__list_allowed_directories"* ]]; then
+  echo "ERROR: expected grouped tool listing to include tools inherited from filesystem" >&2
+  echo "$GROUP_TOOLS_OUTPUT" >&2
+  exit 1
+fi
+
+log "Invoking an explicitly included tool from the group"
 GROUP_INVOKE_OUTPUT=$("$BIN_PATH" --registry "$REGISTRY_URL" invoke oauthsrv__echo --group test-group --input '{"msg":"hello group"}' 2>&1)
 if [[ "$GROUP_INVOKE_OUTPUT" != *"oauth echo: hello group"* ]]; then
   echo "ERROR: expected grouped tool invocation to succeed" >&2
   echo "$GROUP_INVOKE_OUTPUT" >&2
   exit 1
 fi
+
+log "Invoking a group tool inherited through included_servers"
+GROUP_INVOKE_OUTPUT=$("$BIN_PATH" --registry "$REGISTRY_URL" invoke filesystem__list_allowed_directories --group test-group --input '{}' 2>&1)
+if [[ "$GROUP_INVOKE_OUTPUT" != *"${ROOT_DIR}"* ]]; then
+  echo "ERROR: expected grouped invocation of an inherited tool to return the allowed directory" >&2
+  echo "$GROUP_INVOKE_OUTPUT" >&2
+  exit 1
+fi
+
+log "Rejecting excluded and unrelated tools during grouped invocation"
+# read_file is explicitly included AND excluded; list_directory is inherited
+# AND excluded. oauthstateful__echo exists but is outside this group entirely.
+for GROUP_REJECTED_TOOL in filesystem__read_file filesystem__list_directory oauthstateful__echo; do
+  # Match the complete tool heading so list_directory_with_sizes does not
+  # count as list_directory, and mentions in descriptions do not count.
+  if [[ "$GROUP_TOOLS_OUTPUT" == *" ${GROUP_REJECTED_TOOL}  ["* ]]; then
+    echo "ERROR: grouped tool listing included ${GROUP_REJECTED_TOOL}" >&2
+    echo "$GROUP_TOOLS_OUTPUT" >&2
+    exit 1
+  fi
+  if GROUP_REJECTED_OUTPUT=$("$BIN_PATH" --registry "$REGISTRY_URL" invoke "$GROUP_REJECTED_TOOL" --group test-group --input '{}' 2>&1); then
+    echo "ERROR: expected grouped invocation of ${GROUP_REJECTED_TOOL} to fail" >&2
+    echo "$GROUP_REJECTED_OUTPUT" >&2
+    exit 1
+  fi
+  if [[ "$GROUP_REJECTED_OUTPUT" != *"tool '${GROUP_REJECTED_TOOL}' is not available in group 'test-group'"* ]]; then
+    echo "ERROR: expected group membership rejection for ${GROUP_REJECTED_TOOL}" >&2
+    echo "$GROUP_REJECTED_OUTPUT" >&2
+    exit 1
+  fi
+done
 
 # 11) Test enterprise-only user and MCP client features
 log "Testing enterprise users and MCP clients"
