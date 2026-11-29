@@ -76,6 +76,12 @@ golangci-lint run --fix
 
 See the [golangci-lint installation docs](https://golangci-lint.run/docs/welcome/install/) if needed.
 
+### Continuous integration
+
+The Go CI workflow runs on pull requests and pushes to `main`. It builds the embedded dashboard, checks Go formatting, and runs the Go test suite, `go vet`, and `golangci-lint`. The lint version is pinned in `.github/workflows/ci.yml`.
+
+Jobs have a 20-minute timeout. New commits to a pull request cancel its earlier CI run. Pushes to `main` run independently. Run `scripts/test-mcpjungle.sh` separately for the shell integration checks.
+
 ## Development environment setup
 
 ### Prerequisites

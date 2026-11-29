@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -31,9 +36,18 @@ jobs:
       - name: Verify formatting
         shell: bash
         run: |
-          test -z "$(gofmt -l .)"
+          unformatted_files="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+          if [[ -n "$unformatted_files" ]]; then
+            printf 'Go files need formatting:\n%s\n' "$unformatted_files"
+            exit 1
+          fi
       - name: Run Go tests
         run: go test ./...
       - name: Run Go vet
         run: go vet ./...
+      - name: Run Go lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          args: --timeout=5m
 
