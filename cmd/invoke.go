@@ -243,10 +243,17 @@ func runInvokeTool(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("failed to get tool group '%s': %w", invokeCmdGroupName, err)
 		}
 
-		// Check if the tool is included in the group
+		// Validate against the group's effective tools, not only its direct
+		// included_tools. Groups may intentionally include whole MCP servers;
+		// list tools already uses this same server expansion path.
+		effectiveTools, err := apiClient.GetToolGroupEffectiveTools(invokeCmdGroupName)
+		if err != nil {
+			return fmt.Errorf("failed to resolve effective tools for group '%s': %w", invokeCmdGroupName, err)
+		}
+
 		toolInGroup := false
-		for _, includedTool := range group.IncludedTools {
-			if includedTool == toolName {
+		for _, effectiveTool := range effectiveTools {
+			if effectiveTool == toolName {
 				toolInGroup = true
 				break
 			}
