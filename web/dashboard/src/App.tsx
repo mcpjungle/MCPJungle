@@ -1802,12 +1802,12 @@ export default function App() {
         ) : null}
 
         {toolGroupOpen ? (
-          <div className="modal-backdrop" onClick={closeToolGroupModal} role="presentation">
-            <section className="modal-panel" onClick={(event) => event.stopPropagation()}>
+          <div className="modal-backdrop">
+            <section aria-labelledby="tool-group-modal-title" aria-modal="true" className="modal-panel" role="dialog">
               <div className="modal-header">
                 <div>
                   <p className="panel-label">Tool Groups</p>
-                  <h2>Add Tool Group</h2>
+                  <h2 id="tool-group-modal-title">Add Tool Group</h2>
                 </div>
                 <button className="secondary-action" onClick={closeToolGroupModal} type="button">
                   Close
@@ -1934,12 +1934,14 @@ export default function App() {
         ) : null}
 
         {registerOpen ? (
-          <div className="modal-backdrop" onClick={closeRegisterModal} role="presentation">
-            <section className="modal-panel" onClick={(event) => event.stopPropagation()}>
+          <div className="modal-backdrop">
+            <section aria-labelledby="register-modal-title" aria-modal="true" className="modal-panel" role="dialog">
               <div className="modal-header">
                 <div>
                   <p className="panel-label">Add server</p>
-                  <h2>{registerOAuth ? "Complete OAuth authorization" : "Register an MCP server"}</h2>
+                  <h2 id="register-modal-title">
+                    {registerOAuth ? "Complete OAuth authorization" : "Register an MCP server"}
+                  </h2>
                 </div>
                 <button className="secondary-action" onClick={closeRegisterModal} type="button">
                   Close
