@@ -24,6 +24,7 @@ import { EmptyStateCard } from "@/components/EmptyStateCard";
 import { NavSidebar } from "@/components/NavSidebar";
 import { SectionCard } from "@/components/SectionCard";
 import { StatusBadge } from "@/components/StatusBadge";
+import { parseMcpConfig } from "@/lib/mcpConfigImport";
 
 function TrashIcon() {
   return (
@@ -394,6 +395,11 @@ function rowsToMap(rows: KeyValueRow[]) {
   return output;
 }
 
+function mapToRows(values?: Record<string, string>): KeyValueRow[] {
+  const rows = Object.entries(values ?? {}).map(([key, value]) => ({ key, value }));
+  return rows.length > 0 ? rows : [createEmptyPair()];
+}
+
 function splitArgs(input: string) {
   return input
     .split("\n")
@@ -414,7 +420,10 @@ function getRegisterValidationError(form: RegisterServerFormState) {
   return "";
 }
 
-function buildRegisterPayload(form: RegisterServerFormState): DashboardRegisterServerInput {
+function buildRegisterPayload(
+  form: RegisterServerFormState,
+  importedServer?: DashboardRegisterServerInput,
+): DashboardRegisterServerInput {
   const payload: DashboardRegisterServerInput = {
     name: form.name.trim(),
     description: form.description.trim(),
@@ -424,7 +433,11 @@ function buildRegisterPayload(form: RegisterServerFormState): DashboardRegisterS
 
   if (form.transport === "stdio") {
     payload.command = form.command.trim();
-    payload.args = splitArgs(form.args_text);
+    const importedArgs = importedServer?.args;
+    payload.args =
+      importedArgs && form.args_text === importedArgs.join("\n")
+        ? [...importedArgs]
+        : splitArgs(form.args_text);
     const env = rowsToMap(form.env_rows);
     if (Object.keys(env).length > 0) {
       payload.env = env;
@@ -472,6 +485,10 @@ export default function App() {
   const [registerOpen, setRegisterOpen] = useState(false);
   const [registerForm, setRegisterForm] = useState<RegisterServerFormState>(createInitialRegisterForm());
   const [registerError, setRegisterError] = useState("");
+  const [mcpConfigText, setMcpConfigText] = useState("");
+  const [mcpConfigError, setMcpConfigError] = useState("");
+  const [importedServers, setImportedServers] = useState<DashboardRegisterServerInput[]>([]);
+  const [selectedImportedServer, setSelectedImportedServer] = useState(0);
   const [registerOAuth, setRegisterOAuth] = useState<RegisterOAuthState | null>(null);
   const [toolGroupOpen, setToolGroupOpen] = useState(false);
   const [toolGroupForm, setToolGroupForm] = useState<ToolGroupFormState>(createInitialToolGroupForm());
@@ -625,6 +642,43 @@ export default function App() {
     setRegisterForm((current) => ({ ...current, [field]: value }));
   }
 
+  function applyImportedServer(server: DashboardRegisterServerInput) {
+    setRegisterForm({
+      name: server.name,
+      description: server.description ?? "",
+      transport: server.transport,
+      session_mode: server.session_mode ?? "stateless",
+      command: server.command ?? "",
+      args_text: (server.args ?? []).join("\n"),
+      env_rows: mapToRows(server.env),
+      url: server.url ?? "",
+      bearer_token: server.bearer_token ?? "",
+      header_rows: mapToRows(server.headers),
+    });
+    setRegisterError("");
+  }
+
+  function importMcpConfig() {
+    try {
+      const servers = parseMcpConfig(mcpConfigText);
+      setImportedServers(servers);
+      setSelectedImportedServer(0);
+      applyImportedServer(servers[0]);
+      setMcpConfigError("");
+    } catch (error) {
+      setMcpConfigError(
+        error instanceof Error ? error.message : "Could not import this MCP configuration.",
+      );
+    }
+  }
+
+  function selectImportedServer(index: number) {
+    const server = importedServers[index];
+    if (!server) return;
+    setSelectedImportedServer(index);
+    applyImportedServer(server);
+  }
+
   function updateKeyValueRow(
     field: "env_rows" | "header_rows",
     index: number,
@@ -653,6 +707,10 @@ export default function App() {
   function openRegisterModal() {
     setRegisterForm(createInitialRegisterForm());
     setRegisterError("");
+    setMcpConfigText("");
+    setMcpConfigError("");
+    setImportedServers([]);
+    setSelectedImportedServer(0);
     setRegisterOAuth(null);
     setRegisterOpen(true);
   }
@@ -660,6 +718,10 @@ export default function App() {
   function closeRegisterModal() {
     setRegisterOpen(false);
     setRegisterError("");
+    setMcpConfigText("");
+    setMcpConfigError("");
+    setImportedServers([]);
+    setSelectedImportedServer(0);
     setRegisterOAuth(null);
     setRegisterForm(createInitialRegisterForm());
   }
@@ -710,7 +772,9 @@ export default function App() {
     try {
       setFeedback(null);
       setBusy("register-server", true);
-      const response = await api.registerServer(buildRegisterPayload(registerForm));
+      const response = await api.registerServer(
+        buildRegisterPayload(registerForm, importedServers[selectedImportedServer]),
+      );
       if (response.authorization_required) {
         setRegisterOAuth({
           authorization: response.authorization_required,
@@ -1972,6 +2036,58 @@ export default function App() {
               ) : (
                 <>
                   <div className="modal-form">
+                    <label className="form-field">
+                      <span>Import MCP configuration</span>
+                      <textarea
+                        aria-label="MCP configuration"
+                        className="table-filter form-input form-textarea"
+                        onChange={(event) => {
+                          setMcpConfigText(event.target.value);
+                          setMcpConfigError("");
+                        }}
+                        placeholder="Paste mcpServers JSON, OpenCode JSON, or Codex TOML."
+                        rows={5}
+                        value={mcpConfigText}
+                      />
+                    </label>
+                    <div className="form-field">
+                      <button
+                        className="secondary-action inline-action"
+                        disabled={!mcpConfigText.trim()}
+                        onClick={importMcpConfig}
+                        type="button"
+                      >
+                        Load configuration
+                      </button>
+                      {mcpConfigError ? (
+                        <p className="form-error" role="alert">
+                          {mcpConfigError}
+                        </p>
+                      ) : null}
+                      {importedServers.length > 0 ? (
+                        <p className="muted-copy">
+                          Found {importedServers.length} server
+                          {importedServers.length === 1 ? "" : "s"}. Review the selected server below before adding it.
+                        </p>
+                      ) : null}
+                    </div>
+                    {importedServers.length > 1 ? (
+                      <label className="form-field">
+                        <span>Choose a server to import</span>
+                        <select
+                          className="table-filter form-input compact-select"
+                          onChange={(event) => selectImportedServer(Number(event.target.value))}
+                          value={selectedImportedServer}
+                        >
+                          {importedServers.map((server, index) => (
+                            <option key={`${server.name}-${index}`} value={index}>
+                              {server.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+
                     <label className="form-field">
                       <span>Server name</span>
                       <input

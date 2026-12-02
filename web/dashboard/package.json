@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types tests/mcpConfigImport.test.mjs && node tests/registerPayloadImport.test.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.3",

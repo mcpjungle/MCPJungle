@@ -33,6 +33,9 @@ jobs:
           cache-dependency-path: web/dashboard/package-lock.json
       - name: Build embedded dashboard
         run: bash ./scripts/build-dashboard.sh
+      - name: Run dashboard tests
+        working-directory: web/dashboard
+        run: npm test
       - name: Verify formatting
         shell: bash
         run: |
