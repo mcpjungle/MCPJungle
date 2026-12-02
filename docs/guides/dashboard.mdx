@@ -9,6 +9,12 @@ Once your server is running, you can open this dashboard in your browser at [htt
 
 ![MCPJungle dashboard UI](/images/dashboard-ui.png)
 
+## Import an MCP configuration
+
+When you register a server, you can paste a JSON or TOML configuration into the import field and load it into the form. The dashboard recognizes `mcpServers` and `mcp_servers` JSON, OpenCode JSON, and Codex TOML. If the configuration contains multiple servers, choose one to review and add; each server is registered separately.
+
+The configuration is parsed in your browser. Review the selected server's fields, including any credentials, before submitting the registration form.
+
 The Dashboard is currently only supported when running mcpjungle in [development mode](/core-concepts#development-mode-vs-enterprise-mode).
 
 <Note>
