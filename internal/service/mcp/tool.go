@@ -267,6 +267,7 @@ func (m *MCPService) setToolsEnabled(entity string, enabled bool) ([]string, err
 			m.notifyToolDeletion(entity)
 		}
 
+		m.refreshGlobalDiscoveryCatalog()
 		return []string{entity}, nil
 	}
 
@@ -323,6 +324,7 @@ func (m *MCPService) setToolsEnabled(entity string, enabled bool) ([]string, err
 		changedToolNames = append(changedToolNames, canonicalToolName)
 	}
 
+	m.refreshGlobalDiscoveryCatalog()
 	return changedToolNames, nil
 }
 
@@ -372,6 +374,7 @@ func (m *MCPService) registerServerTools(ctx context.Context, s *model.McpServer
 		// notify any registered callbacks about the tool addition
 		m.notifyToolAddition(tool.Name)
 	}
+	m.refreshGlobalDiscoveryCatalog()
 	return nil
 }
 
@@ -408,6 +411,7 @@ func (m *MCPService) deregisterServerTools(s *model.McpServer) error {
 	// notify any registered callbacks about the tool deletion
 	m.notifyToolDeletion(toolNames...)
 
+	m.refreshGlobalDiscoveryCatalog()
 	return nil
 }
 

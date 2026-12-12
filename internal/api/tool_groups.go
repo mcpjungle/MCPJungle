@@ -288,19 +288,27 @@ func (s *Server) updateToolGroupHandler() gin.HandlerFunc {
 // toolGroupMCPServerCallHandler handles incoming MCP requests from for a specific tool group.
 func (s *Server) toolGroupMCPServerCallHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// get the Proxy MCP server for the specified tool group
 		groupName := c.Param("name")
-		groupMcpServer, exists := s.toolGroupService.GetToolGroupMCPServer(groupName)
-		if !exists {
-			c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("tool group not found: %s", groupName)})
-			return
+		var groupMcpServer *server.MCPServer
+
+		if isDiscoveryModeRequest(c) {
+			applyDiscoveryExplainContext(c)
+			var err error
+			groupMcpServer, err = s.toolGroupService.NewDiscoveryMCPServer(groupName)
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("tool group discovery server not found: %s: %v", groupName, err)})
+				return
+			}
+		} else {
+			var exists bool
+			groupMcpServer, exists = s.toolGroupService.GetToolGroupMCPServer(groupName)
+			if !exists {
+				c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("tool group not found: %s", groupName)})
+				return
+			}
 		}
 
-		// serve the MCP request using the MCP server
-		// TODO: Make this API more efficient
-		// This api sits in the hot path because we expect high traffic on MCP tool calling.
-		// It is inefficient to create a new StreamableHTTPServer for each request.
-		// Maybe pre-create a StreamableHTTPServer for each tool group and store it in the ToolGroupMCPServer struct?
+		// TODO: Pre-create the StreamableHTTPServer for each tool group and transport mode.
 		streamableServer := server.NewStreamableHTTPServer(groupMcpServer)
 		streamableServer.ServeHTTP(c.Writer, c.Request)
 	}

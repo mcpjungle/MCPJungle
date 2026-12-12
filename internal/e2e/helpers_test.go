@@ -309,3 +309,33 @@ func newGroupMCPClient(t *testing.T, env *e2eEnv, groupName string, token string
 	require.NoError(t, err)
 	return c
 }
+
+// newGroupDiscoveryMCPClient creates an initialized StreamableHTTP MCP client
+// that connects to the discovery-mode endpoint of one tool group.
+func newGroupDiscoveryMCPClient(
+	t *testing.T, env *e2eEnv, groupName string, token string,
+) (*client.Client, *mcp.InitializeResult) {
+	t.Helper()
+	opts := []transport.StreamableHTTPCOption{}
+	if token != "" {
+		opts = append(opts, transport.WithHTTPHeaders(map[string]string{
+			"Authorization": "Bearer " + token,
+		}))
+	}
+	c, err := client.NewStreamableHttpClient(
+		env.baseURL+"/v0/groups/"+groupName+"/mcp?mode=discovery",
+		opts...,
+	)
+	require.NoError(t, err)
+	initResult, err := c.Initialize(context.Background(), mcp.InitializeRequest{
+		Params: mcp.InitializeParams{
+			ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
+			ClientInfo: mcp.Implementation{
+				Name:    "e2e-group-discovery-client",
+				Version: "1.0.0",
+			},
+		},
+	})
+	require.NoError(t, err)
+	return c, initResult
+}

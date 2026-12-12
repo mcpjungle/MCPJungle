@@ -64,6 +64,38 @@ You can also invoke through a Tool Group context:
 mcpjungle invoke filesystem__read_file --group claude-tools --input '{"path": "README.md"}'
 ```
 
+## On-demand tool discovery
+
+Some clients work best when the gateway exposes a small fixed set of tools instead of every registered tool. Point an MCP client at `/mcp?mode=discovery` to switch that client into discovery mode; clients that use plain `/mcp` keep the full tool list.
+
+Discovery mode exposes four meta-tools:
+
+| Tool | Purpose |
+|------|---------|
+| `discover_tools` | With no arguments, lists the registered servers and their tool counts. With a `domain` argument, lists that server's tools as signatures (marking read-only tools with `[readonly]`). |
+| `get_tool_schema` | Returns one tool's full input schema and `read_only` status. Use it when a signature is not enough. |
+| `execute_readonly_tool` | Calls a read-only tool (`readOnlyHint: true`) by its canonical name. Rejects mutating or unannotated tools fail-closed with `code: "forbidden"`. |
+| `execute_tool` | Calls any tool by its canonical name and forwards the arguments to its server. |
+
+In development mode and on scoped tool group endpoints, both the `initialize` handshake instructions and `discover_tools` description carry a short server overview, so models already know which servers exist even if a client ignores handshake instructions:
+
+```text
+Servers:
+- **context7** (12 tools) — Up-to-date library documentation
+- **filesystem** (8 tools)
+```
+
+A typical sequence looks like this:
+
+1. Call `discover_tools()` to list the servers (optional when the server overview is already visible).
+2. Call `discover_tools(domain="context7")` to see that server's tool signatures.
+3. Call `get_tool_schema` if a signature does not explain the parameters.
+4. Call `execute_readonly_tool` for tools marked `[readonly]`, or `execute_tool` for mutating/unannotated tools.
+
+The global `discover_tools` catalog refreshes automatically as servers or tools are registered, removed, enabled, or disabled. In Enterprise mode, the shared global overview omits server names to prevent cross-client disclosure; clients still see their authorized servers via `discover_tools()`.
+
+Discovery mode works on global transports (`/mcp?mode=discovery` for Streamable HTTP, `/sse?mode=discovery` for legacy SSE with messages posted to `/discovery/message`) as well as tool group Streamable HTTP endpoints (`/v0/groups/<group>/mcp?mode=discovery`), where discovery and execution remain scoped to the group's effective tools.
+
 ## Prompts
 
 Mcpjungle supports [MCP Prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts). If a registered server exposes prompts, Mcpjungle registers them alongside that server's tools.
