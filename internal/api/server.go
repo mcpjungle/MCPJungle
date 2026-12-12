@@ -371,6 +371,7 @@ func (s *Server) setupRouter() (*gin.Engine, error) {
 			dashboardAPI.GET("/tool-groups", s.dashboardToolGroupsHandler())
 			dashboardAPI.POST("/tool-groups", s.dashboardCreateToolGroupHandler())
 			dashboardAPI.GET("/tool-groups/:name", s.dashboardGetToolGroupHandler())
+			dashboardAPI.PUT("/tool-groups/:name", s.dashboardUpdateToolGroupHandler())
 			dashboardAPI.DELETE("/tool-groups/:name", s.dashboardDeleteToolGroupHandler())
 			dashboardAPI.GET("/prompts", s.dashboardPromptsHandler())
 			dashboardAPI.PATCH("/prompts/:name/enabled", s.dashboardSetPromptEnabledHandler())

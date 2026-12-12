@@ -1405,3 +1405,117 @@ button:disabled {
     overflow-x: auto;
   }
 }
+
+/* Tool Group server binding, edit, and exclusion controls */
+.tg-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.tg-server-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(31, 136, 61, 0.28);
+  background: #f0fff4;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #1a7f37;
+}
+
+.tg-meta-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #f6f8fa;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.tg-exclude-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(207, 34, 46, 0.25);
+  background: #ffebe9;
+  font-size: 0.74rem;
+  color: #cf222e;
+}
+
+.tg-server-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f6f8fa;
+}
+
+.tg-server-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.tg-server-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.tg-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.tg-server-option {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.tg-server-option.is-checked {
+  border-color: rgba(31, 136, 61, 0.45);
+  background: #f0fff4;
+}
+
+.tg-exclude-disclosure {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #f6f8fa;
+}
+
+.tg-exclude-disclosure summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.88rem;
+  user-select: none;
+}
+
+.tg-exclude-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tg-tool-covered-tag {
+  font-size: 0.72rem;
+  color: #1a7f37;
+  font-weight: 600;
+}

@@ -7,6 +7,7 @@ import (
 	"log"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
@@ -17,8 +18,61 @@ import (
 	"github.com/mcpjungle/mcpjungle/pkg/types"
 	"github.com/mcpjungle/mcpjungle/pkg/util"
 	"github.com/mcpjungle/mcpjungle/pkg/version"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
+
+func normalizeGroupJSON(raw datatypes.JSON) datatypes.JSON {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return datatypes.JSON("[]")
+	}
+	return raw
+}
+
+func stringSetFromSlice(items []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		set[item] = struct{}{}
+	}
+	return set
+}
+
+func equalStringSets(a, b []string) bool {
+	sa := stringSetFromSlice(a)
+	sb := stringSetFromSlice(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for k := range sa {
+		if _, ok := sb[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func groupConfigChanged(oldGroup, updatedGroup *model.ToolGroup) bool {
+	if oldGroup.Description != updatedGroup.Description {
+		return true
+	}
+	oldTools, err1 := oldGroup.GetTools()
+	newTools, err2 := updatedGroup.GetTools()
+	if err1 != nil || err2 != nil || !equalStringSets(oldTools, newTools) {
+		return true
+	}
+	oldServers, err1 := oldGroup.GetServers()
+	newServers, err2 := updatedGroup.GetServers()
+	if err1 != nil || err2 != nil || !equalStringSets(oldServers, newServers) {
+		return true
+	}
+	oldExcluded, err1 := oldGroup.GetExcludedTools()
+	newExcluded, err2 := updatedGroup.GetExcludedTools()
+	if err1 != nil || err2 != nil || !equalStringSets(oldExcluded, newExcluded) {
+		return true
+	}
+	return false
+}
 
 var ErrToolGroupNotFound = fmt.Errorf("tool group not found: %w", apierrors.ErrNotFound)
 
@@ -99,12 +153,23 @@ func (s *ToolGroupService) CreateToolGroup(group *model.ToolGroup) error {
 	mcpServer := s.newMCPServer(group.Name)
 	sseMcpServer := s.newSseMCPServer(group.Name)
 
+	explicitToolsList, err := group.GetTools()
+	if err != nil {
+		return fmt.Errorf("failed to get included tools: %w", err)
+	}
+	explicitTools := stringSetFromSlice(explicitToolsList)
+
 	// populate the MCP servers with the specified tools
-	// this also has a side effect of validating that the tools exist in mcpjungle.
-	// if a tool does not exist, return an error without creating the group.
+	// Explicitly listed tools must exist and be enabled; disabled tools originating from
+	// included_servers are skipped so servers with disabled tools can still be bound dynamically.
 	for _, name := range toolNames {
 		tool, exists := s.mcpService.GetToolInstance(name)
 		if !exists {
+			if _, isExplicit := explicitTools[name]; !isExplicit {
+				if _, dbErr := s.mcpService.GetTool(name); dbErr == nil {
+					continue
+				}
+			}
 			return fmt.Errorf("tool %s does not exist or is disabled: %w", name, apierrors.ErrInvalidInput)
 		}
 
@@ -119,6 +184,11 @@ func (s *ToolGroupService) CreateToolGroup(group *model.ToolGroup) error {
 			mcpServer.AddTool(tool, s.mcpService.MCPProxyToolCallHandler)
 		}
 	}
+
+	// Normalize nil/empty JSON array columns so DB records are consistent.
+	group.IncludedTools = normalizeGroupJSON(group.IncludedTools)
+	group.IncludedServers = normalizeGroupJSON(group.IncludedServers)
+	group.ExcludedTools = normalizeGroupJSON(group.ExcludedTools)
 
 	// first, add the tool group to the database
 	// this also checks for uniqueness of the group's name
@@ -145,23 +215,6 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 		return nil, fmt.Errorf("failed to retrieve the tool group: %w", err)
 	}
 
-	// determine which tools were added or removed from the group
-	oldToolNames, err := oldGroup.ResolveEffectiveTools(s.mcpService)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve effective tools of original group: %w", err)
-	}
-	updatedToolNames, err := updatedGroup.ResolveEffectiveTools(s.mcpService)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve effective tools of the updated group: %w", err)
-	}
-
-	toolsAdded, toolsRemoved := util.DiffTools(oldToolNames, updatedToolNames)
-
-	// if nothing was actually changed in the group, no need to proceed further
-	if updatedGroup.Description == oldGroup.Description && len(toolsAdded) == 0 && len(toolsRemoved) == 0 {
-		return oldGroup, nil
-	}
-
 	// determine the changes to make to the tool group's proxy MCP server instances (normal + SSE)
 	// all changes are ultimately made at the end of this method to avoid inconsistent state in case of errors.
 	mcpServer, exists := s.GetToolGroupMCPServer(name)
@@ -173,11 +226,58 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 		return nil, fmt.Errorf("SSE MCP server for tool group %s does not exist", name)
 	}
 
+	// determine which tools were added or removed from the group.
+	// If oldGroup references a deleted server, fall back to the live proxy tool list so
+	// operators can repair the group in-place via Edit instead of deleting it.
+	oldToolNames, err := oldGroup.ResolveEffectiveTools(s.mcpService)
+	if err != nil {
+		seenOld := make(map[string]struct{})
+		for tName := range mcpServer.ListTools() {
+			seenOld[tName] = struct{}{}
+		}
+		for tName := range sseMcpServer.ListTools() {
+			seenOld[tName] = struct{}{}
+		}
+		oldToolNames = make([]string, 0, len(seenOld))
+		for tName := range seenOld {
+			oldToolNames = append(oldToolNames, tName)
+		}
+	}
+	updatedToolNames, err := updatedGroup.ResolveEffectiveTools(s.mcpService)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve effective tools of the updated group: %w", err)
+	}
+	if len(updatedToolNames) == 0 {
+		return nil, fmt.Errorf(
+			"tool group must contain at least one tool after resolving servers and exclusions: %w",
+			apierrors.ErrInvalidInput,
+		)
+	}
+
+	toolsAdded, toolsRemoved := util.DiffTools(oldToolNames, updatedToolNames)
+
+	// Only skip if neither the persisted rules/description nor the effective tools changed.
+	// This ensures converting static included_tools to dynamic included_servers still persists.
+	if !groupConfigChanged(oldGroup, updatedGroup) && len(toolsAdded) == 0 && len(toolsRemoved) == 0 {
+		return oldGroup, nil
+	}
+
+	explicitToolsList, err := updatedGroup.GetTools()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get included tools of updated group: %w", err)
+	}
+	explicitTools := stringSetFromSlice(explicitToolsList)
+
 	// tools added to the group must be added to its MCP server instances
 	var sseToolsToAdd, normalToolsToAdd []mcpgo.Tool
 	for _, toolName := range toolsAdded {
 		tool, exists := s.mcpService.GetToolInstance(toolName)
 		if !exists {
+			if _, isExplicit := explicitTools[toolName]; !isExplicit {
+				if _, dbErr := s.mcpService.GetTool(toolName); dbErr == nil {
+					continue
+				}
+			}
 			return nil, fmt.Errorf("tool %s does not exist or is disabled: %w", toolName, apierrors.ErrInvalidInput)
 		}
 
@@ -198,7 +298,10 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 	for _, toolName := range toolsRemoved {
 		parentServer, err := s.mcpService.GetToolParentServer(toolName)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get parent MCP server of the tool %s: %w", toolName, err)
+			// If the parent server was already removed, safely attempt deletion on both proxies.
+			normalToolsToRemove = append(normalToolsToRemove, toolName)
+			sseToolsToRemove = append(sseToolsToRemove, toolName)
+			continue
 		}
 
 		if parentServer.Transport == types.TransportSSE {
@@ -220,11 +323,17 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 	}
 
 	// as a final step, update the tool group record in the database
-	// we only persist this update after successfully updating the in-memory state
-
-	// ensure the group name remains unchanged in the db record
+	// Use an explicit column map so empty descriptions and empty JSON arrays ("[]") are always persisted.
 	updatedGroup.Name = name
-	if err := s.db.Model(&model.ToolGroup{}).Where("name = ?", name).Updates(updatedGroup).Error; err != nil {
+	updatedGroup.IncludedTools = normalizeGroupJSON(updatedGroup.IncludedTools)
+	updatedGroup.IncludedServers = normalizeGroupJSON(updatedGroup.IncludedServers)
+	updatedGroup.ExcludedTools = normalizeGroupJSON(updatedGroup.ExcludedTools)
+	if err := s.db.Model(&model.ToolGroup{}).Where("name = ?", name).Updates(map[string]any{
+		"description":      updatedGroup.Description,
+		"included_tools":   updatedGroup.IncludedTools,
+		"included_servers": updatedGroup.IncludedServers,
+		"excluded_tools":   updatedGroup.ExcludedTools,
+	}).Error; err != nil {
 		return nil, fmt.Errorf("failed to update tool group in DB: %w", err)
 	}
 
@@ -445,7 +554,8 @@ func (s *ToolGroupService) handleToolAddition(newTool string) error {
 		name := groups[i].Name
 		groupTools, err := groups[i].ResolveEffectiveTools(s.mcpService)
 		if err != nil {
-			return fmt.Errorf("failed to resolve effective tools for group %s: %w", name, err)
+			log.Printf("[WARN] failed to resolve effective tools for group %s during tool addition (%s): %v", name, newTool, err)
+			continue
 		}
 		for _, t := range groupTools {
 			if t != newTool {
