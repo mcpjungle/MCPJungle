@@ -14,8 +14,11 @@ import type {
   DashboardResourcesResponse,
   DashboardServer,
   DashboardServersResponse,
+  DashboardSyncAllServersResponse,
+  DashboardSyncStatusResponse,
   DashboardToolGroup,
   DashboardToolGroupsResponse,
+  DashboardToolSyncResponse,
   DashboardTool,
   DashboardToolsResponse,
 } from "@/lib/types";
@@ -51,6 +54,7 @@ interface DashboardData {
   prompts?: DashboardPromptsResponse;
   resources?: DashboardResourcesResponse;
   diagnostics?: DashboardDiagnosticsResponse;
+  syncStatus?: DashboardSyncStatusResponse;
 }
 
 interface FeedbackMessage {
@@ -138,6 +142,28 @@ function shortVersion(version?: string) {
 
 function transportLabel(value?: string) {
   return value ? value.split("_").join(" ") : "unknown";
+}
+
+function toolSyncSummary(result: DashboardToolSyncResponse) {
+  const added = result.tools_added.length;
+  const updated = result.tools_updated.length;
+  const removed = result.tools_removed.length;
+  if (added + updated + removed === 0) {
+    return `${result.name} is already in sync with its upstream.`;
+  }
+  return `${result.name} synced: ${added} added, ${updated} updated, ${removed} removed.`;
+}
+
+function bulkSyncSummary(result: DashboardSyncAllServersResponse) {
+  const base = `Synced ${result.synced_servers}/${result.total_servers} servers in ${result.duration_ms} ms (+${result.total_added} added, ~${result.total_updated} updated, -${result.total_removed} removed).`;
+  if (result.failed_servers > 0) {
+    const failedNames = result.results
+      .filter((r) => r.status === "error")
+      .map((r) => r.name)
+      .join(", ");
+    return `${base} Failed (${result.failed_servers}): ${failedNames}.`;
+  }
+  return base;
 }
 
 function toolDescription(tool: DashboardTool) {
@@ -484,16 +510,18 @@ export default function App() {
     }
     setErrorMessage("");
     try {
-      const [overview, servers, tools, toolGroups, prompts, resources, diagnostics] = await Promise.all([
-        api.overview(),
-        api.servers(),
-        api.tools(),
-        api.toolGroups(),
-        api.prompts(),
-        api.resources(),
-        api.diagnostics(),
-      ]);
-      setData({ overview, servers, tools, toolGroups, prompts, resources, diagnostics });
+      const [overview, servers, tools, toolGroups, prompts, resources, diagnostics, syncStatus] =
+        await Promise.all([
+          api.overview(),
+          api.servers(),
+          api.tools(),
+          api.toolGroups(),
+          api.prompts(),
+          api.resources(),
+          api.diagnostics(),
+          api.syncStatus().catch(() => ({ last_sync: null })),
+        ]);
+      setData({ overview, servers, tools, toolGroups, prompts, resources, diagnostics, syncStatus });
       setExpandedTool((current) =>
         current && tools.tools.some((tool) => tool.canonical_name === current) ? current : null,
       );
@@ -605,13 +633,18 @@ export default function App() {
     return Boolean(busyKeys[key]);
   }
 
-  async function runMutation(key: string, action: () => Promise<void>, successMessage: string) {
+  async function runMutation(
+    key: string,
+    action: () => Promise<void>,
+    successMessage: string | (() => string),
+  ) {
     setFeedback(null);
     setBusy(key, true);
     try {
       await action();
       await loadDashboardData(true);
-      setFeedback({ tone: "success", message: successMessage });
+      const message = typeof successMessage === "function" ? successMessage() : successMessage;
+      setFeedback({ tone: "success", message });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Request failed";
       setFeedback({ tone: "error", message });
@@ -826,6 +859,37 @@ export default function App() {
     );
   }
 
+  async function syncServerTools(server: DashboardServer) {
+    let summary = "";
+    await runMutation(
+      `server-sync:${server.name}`,
+      async () => {
+        summary = toolSyncSummary(await api.syncServerTools(server.name));
+      },
+      () => summary,
+    );
+  }
+
+  async function syncAllServerTools() {
+    setFeedback(null);
+    setBusy("sync-all-tools", true);
+    try {
+      const res = await api.syncAllServerTools();
+      await loadDashboardData(true);
+      setFeedback({
+        tone: res.failed_servers > 0 && res.synced_servers === 0 ? "error" : "success",
+        message: bulkSyncSummary(res),
+      });
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        message: error instanceof Error ? error.message : "Failed to sync tools across servers",
+      });
+    } finally {
+      setBusy("sync-all-tools", false);
+    }
+  }
+
   async function deleteServer(server: DashboardServer) {
     const confirmed = window.confirm(
       `Delete server "${server.name}"? This removes the registration and all discovered tools, prompts, and resources from MCPJungle.`,
@@ -996,7 +1060,11 @@ export default function App() {
 
                 <SectionCard
                   title="Servers"
-                  subtitle="Registered MCP servers"
+                  subtitle={
+                    data.syncStatus?.last_sync
+                      ? `Registered MCP servers · Last ${data.syncStatus.last_sync.trigger} sync: ${data.syncStatus.last_sync.synced_servers}/${data.syncStatus.last_sync.total_servers} synced`
+                      : "Registered MCP servers"
+                  }
                   action={
                     <div className="toolbar-cluster">
                       <input
@@ -1005,6 +1073,15 @@ export default function App() {
                         placeholder="Search servers"
                         value={serverFilter}
                       />
+                      <button
+                        className="secondary-action"
+                        disabled={isBusy("sync-all-tools") || (data.servers.servers.length ?? 0) === 0}
+                        onClick={() => void syncAllServerTools()}
+                        title="Sync tool lists across all registered MCP servers"
+                        type="button"
+                      >
+                        {isBusy("sync-all-tools") ? "Syncing All..." : "Sync All Tools"}
+                      </button>
                       <button className="primary-action" onClick={openRegisterModal} type="button">
                         + Add Server
                       </button>
@@ -1048,6 +1125,17 @@ export default function App() {
                                   </div>
                                   <div className="server-meta-cell server-tool-count">
                                     <strong>{server.tool_count} tools</strong>
+                                  </div>
+                                  <div className="server-meta-cell">
+                                    <button
+                                      className="secondary-action server-action-button"
+                                      disabled={isBusy(`server-sync:${server.name}`)}
+                                      onClick={() => void syncServerTools(server)}
+                                      title="Read the server's current tool list from its upstream"
+                                      type="button"
+                                    >
+                                      {isBusy(`server-sync:${server.name}`) ? "Syncing..." : "Sync tools"}
+                                    </button>
                                   </div>
                                   <div className="server-meta-cell">
                                     <button
@@ -1164,6 +1252,15 @@ export default function App() {
                         </option>
                       ))}
                     </select>
+                    <button
+                      className="primary-action"
+                      disabled={isBusy("sync-all-tools") || (data.servers?.servers.length ?? 0) === 0}
+                      onClick={() => void syncAllServerTools()}
+                      title="Sync tool lists across all registered MCP servers"
+                      type="button"
+                    >
+                      {isBusy("sync-all-tools") ? "Syncing All..." : "Sync All Tools"}
+                    </button>
                   </div>
                 }
               >
@@ -1792,6 +1889,16 @@ export default function App() {
                       <dt>Enabled transports</dt>
                       <dd>
                         <code>{diagnostics.enabled_transports.join(", ")}</code>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Last bulk tool sync</dt>
+                      <dd>
+                        {data.syncStatus?.last_sync ? (
+                          <code>{`${data.syncStatus.last_sync.trigger} · ${bulkSyncSummary(data.syncStatus.last_sync)}`}</code>
+                        ) : (
+                          <code>Pending or disabled</code>
+                        )}
                       </dd>
                     </div>
                   </dl>

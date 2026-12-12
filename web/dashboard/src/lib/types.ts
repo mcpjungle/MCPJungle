@@ -186,10 +186,45 @@ export interface DashboardRegisterServerResponse {
   authorization_required?: DashboardOAuthAuthorizationRequired;
 }
 
+export interface DashboardToolSyncResponse {
+  name: string;
+  tools_added: string[];
+  tools_updated: string[];
+  tools_removed: string[];
+}
+
 export interface DashboardOAuthSessionResponse {
   session_id: string;
   status: "pending" | "completed" | "failed" | "expired";
   server_name?: string;
   expires_at?: string;
   error?: string;
+}
+
+export interface DashboardServerToolSyncOutcome {
+  name: string;
+  status: "synced" | "error";
+  tools_added: string[];
+  tools_updated: string[];
+  tools_removed: string[];
+  error?: string;
+  duration_ms: number;
+}
+
+export interface DashboardSyncAllServersResponse {
+  trigger: string;
+  started_at: string;
+  completed_at: string;
+  duration_ms: number;
+  total_servers: number;
+  synced_servers: number;
+  failed_servers: number;
+  total_added: number;
+  total_updated: number;
+  total_removed: number;
+  results: DashboardServerToolSyncOutcome[];
+}
+
+export interface DashboardSyncStatusResponse {
+  last_sync?: DashboardSyncAllServersResponse | null;
 }

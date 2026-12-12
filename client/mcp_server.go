@@ -168,6 +168,36 @@ func (c *Client) DisableServer(name string) (*types.EnableDisableServerResult, e
 	return c.setServerEnabled(name, false)
 }
 
+// SyncServerTools asks the registry to read a server's current tool list from its upstream.
+func (c *Client) SyncServerTools(name string) (*types.ToolSyncResult, error) {
+	u, err := c.constructAPIEndpoint("/servers/" + name + "/sync")
+	if err != nil {
+		return nil, fmt.Errorf("failed to construct API endpoint: %w", err)
+	}
+
+	req, err := c.newRequest(http.MethodPost, u, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request to %s: %w", u, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, c.parseErrorResponse(resp)
+	}
+
+	var result types.ToolSyncResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("failed to decode response: %w", err)
+	}
+
+	return &result, nil
+}
+
 func (c *Client) setServerEnabled(name string, enabled bool) (*types.EnableDisableServerResult, error) {
 	api := "enable"
 	if !enabled {

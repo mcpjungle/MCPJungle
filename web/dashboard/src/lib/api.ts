@@ -8,7 +8,10 @@ import type {
   DashboardRegisterServerResponse,
   DashboardResourcesResponse,
   DashboardServersResponse,
+  DashboardSyncAllServersResponse,
+  DashboardSyncStatusResponse,
   DashboardToolGroupsResponse,
+  DashboardToolSyncResponse,
   DashboardToolsResponse,
 } from "./types";
 
@@ -74,6 +77,15 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled }),
     }),
+  syncServerTools: (name: string) =>
+    requestJSON<DashboardToolSyncResponse>(`/api/dashboard/servers/${encodeURIComponent(name)}/sync`, {
+      method: "POST",
+    }),
+  syncAllServerTools: () =>
+    requestJSON<DashboardSyncAllServersResponse>("/api/dashboard/servers/sync-all", {
+      method: "POST",
+    }),
+  syncStatus: () => requestJSON<DashboardSyncStatusResponse>("/api/dashboard/servers/sync-status"),
   setToolEnabled: (name: string, enabled: boolean) =>
     requestJSON(`/api/dashboard/tools/${encodeURIComponent(name)}/enabled`, {
       method: "PATCH",
