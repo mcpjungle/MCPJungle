@@ -10,6 +10,7 @@ import type {
   DashboardServersResponse,
   DashboardToolGroupsResponse,
   DashboardToolsResponse,
+  DashboardUpdateToolGroupInput,
 } from "./types";
 
 async function requestJSON<T>(path: string, init?: RequestInit): Promise<T> {
@@ -57,6 +58,12 @@ export const api = {
   createToolGroup: (body: DashboardCreateToolGroupInput) =>
     requestJSON("/api/dashboard/tool-groups", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  updateToolGroup: (name: string, body: DashboardUpdateToolGroupInput) =>
+    requestJSON(`/api/dashboard/tool-groups/${encodeURIComponent(name)}`, {
+      method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),

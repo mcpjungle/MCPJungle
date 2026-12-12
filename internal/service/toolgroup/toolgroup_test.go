@@ -374,3 +374,147 @@ func TestNewSseMCPServer_AdvertisesCurrentVersion(t *testing.T) {
 		version.GetVersion(),
 	)
 }
+
+func TestCreateToolGroup_IncludedServerWithDisabledToolsSucceeds(t *testing.T) {
+	db := setupInMemoryDB(t)
+
+	srv, err := model.NewStdioServer("alpha", "Alpha server", "echo", nil, nil, "")
+	if err != nil {
+		t.Fatalf("failed to create server model: %v", err)
+	}
+	if err := db.Create(srv).Error; err != nil {
+		t.Fatalf("failed to persist server: %v", err)
+	}
+	enabledTool := model.Tool{
+		ServerID:    srv.ID,
+		Name:        "read",
+		Description: "Enabled read tool",
+		InputSchema: []byte(`{"type":"object"}`),
+		Enabled:     true,
+	}
+	disabledTool := model.Tool{
+		ServerID:    srv.ID,
+		Name:        "danger",
+		Description: "Disabled tool",
+		InputSchema: []byte(`{"type":"object"}`),
+		Enabled:     true,
+	}
+	if err := db.Create(&enabledTool).Error; err != nil {
+		t.Fatalf("failed to create enabled tool: %v", err)
+	}
+	if err := db.Create(&disabledTool).Error; err != nil {
+		t.Fatalf("failed to create disabled tool: %v", err)
+	}
+	if err := db.Model(&disabledTool).Update("enabled", false).Error; err != nil {
+		t.Fatalf("failed to disable tool: %v", err)
+	}
+
+	mcpService := newTestMCPService(t, db)
+	svc, err := NewToolGroupService(db, mcpService)
+	if err != nil {
+		t.Fatalf("failed to init ToolGroupService: %v", err)
+	}
+
+	// Binding server via included_servers must succeed even though alpha__danger is disabled.
+	err = svc.CreateToolGroup(&model.ToolGroup{
+		Name:            "alpha-dynamic",
+		Description:     "Dynamic alpha group",
+		IncludedServers: datatypes.JSON(`["alpha"]`),
+	})
+	if err != nil {
+		t.Fatalf("expected CreateToolGroup with included_servers containing disabled tool to succeed, got: %v", err)
+	}
+
+	proxy, ok := svc.GetToolGroupMCPServer("alpha-dynamic")
+	if !ok {
+		t.Fatal("expected proxy server to exist")
+	}
+	listed := proxy.ListTools()
+	if len(listed) != 1 {
+		t.Fatalf("expected 1 enabled tool in proxy, got %d (%v)", len(listed), listed)
+	}
+	if _, ok := listed["alpha__read"]; !ok {
+		t.Fatalf("expected alpha__read in proxy, got %v", listed)
+	}
+
+	// Explicitly requesting a disabled tool in included_tools must still fail fast.
+	err = svc.CreateToolGroup(&model.ToolGroup{
+		Name:          "explicit-disabled",
+		IncludedTools: datatypes.JSON(`["alpha__danger"]`),
+	})
+	if !errors.Is(err, apierrors.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for explicit disabled tool, got: %v", err)
+	}
+}
+
+func TestUpdateToolGroup_StaticToolsToIncludedServerPersistsAndClearsFields(t *testing.T) {
+	db := setupInMemoryDB(t)
+
+	srv, err := model.NewStdioServer("alpha", "Alpha server", "echo", nil, nil, "")
+	if err != nil {
+		t.Fatalf("failed to create server model: %v", err)
+	}
+	if err := db.Create(srv).Error; err != nil {
+		t.Fatalf("failed to persist server: %v", err)
+	}
+	for _, toolName := range []string{"read", "write"} {
+		tool := model.Tool{
+			ServerID:    srv.ID,
+			Name:        toolName,
+			Description: "Tool " + toolName,
+			InputSchema: []byte(`{"type":"object"}`),
+			Enabled:     true,
+		}
+		if err := db.Create(&tool).Error; err != nil {
+			t.Fatalf("failed to create tool %s: %v", toolName, err)
+		}
+	}
+
+	mcpService := newTestMCPService(t, db)
+	svc, err := NewToolGroupService(db, mcpService)
+	if err != nil {
+		t.Fatalf("failed to init ToolGroupService: %v", err)
+	}
+
+	// 1. Start as static included_tools covering all tools of alpha.
+	if err := svc.CreateToolGroup(&model.ToolGroup{
+		Name:          "dev",
+		Description:   "Initial description",
+		IncludedTools: datatypes.JSON(`["alpha__read","alpha__write"]`),
+	}); err != nil {
+		t.Fatalf("CreateToolGroup failed: %v", err)
+	}
+
+	// 2. Convert in-place to dynamic included_servers with identical effective tools AND clear description & included_tools.
+	_, err = svc.UpdateToolGroup("dev", &model.ToolGroup{
+		Name:            "dev",
+		Description:     "",
+		IncludedServers: datatypes.JSON(`["alpha"]`),
+		IncludedTools:   datatypes.JSON(`[]`),
+		ExcludedTools:   datatypes.JSON(`["alpha__write"]`),
+	})
+	if err != nil {
+		t.Fatalf("UpdateToolGroup failed: %v", err)
+	}
+
+	// Verify DB actually persisted the rule conversion and empty description/included_tools!
+	reloaded, err := svc.GetToolGroup("dev")
+	if err != nil {
+		t.Fatalf("GetToolGroup failed: %v", err)
+	}
+	if reloaded.Description != "" {
+		t.Fatalf("expected description to be cleared, got %q", reloaded.Description)
+	}
+	servers, _ := reloaded.GetServers()
+	if !reflect.DeepEqual(servers, []string{"alpha"}) {
+		t.Fatalf("expected included_servers=[alpha], got %v", servers)
+	}
+	incTools, _ := reloaded.GetTools()
+	if len(incTools) != 0 {
+		t.Fatalf("expected included_tools=[], got %v", incTools)
+	}
+	excluded, _ := reloaded.GetExcludedTools()
+	if !reflect.DeepEqual(excluded, []string{"alpha__write"}) {
+		t.Fatalf("expected excluded_tools=[alpha__write], got %v", excluded)
+	}
+}
