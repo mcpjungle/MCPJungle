@@ -248,6 +248,16 @@ func (s *ToolGroupService) ResolveEffectiveTools(name string) ([]string, error) 
 	return tools, nil
 }
 
+// NewDiscoveryMCPServer creates a discovery-mode MCP server scoped to the
+// current effective tools of a tool group.
+func (s *ToolGroupService) NewDiscoveryMCPServer(name string) (*server.MCPServer, error) {
+	toolNames, err := s.ResolveEffectiveTools(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.mcpService.NewToolGroupDiscoveryMCPServer(name, toolNames)
+}
+
 // GetToolGroup retrieves a tool group by name from the database.
 func (s *ToolGroupService) GetToolGroup(name string) (*model.ToolGroup, error) {
 	var group model.ToolGroup

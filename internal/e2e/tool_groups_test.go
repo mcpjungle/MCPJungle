@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -89,6 +90,63 @@ func TestE2E_DevMode_ToolGroup_ViaGroupEndpoint_ListTools(t *testing.T) {
 	assert.Contains(t, names, "everything__echo", "group must expose the included tool")
 	assert.NotContains(t, names, "everything__get-sum", "group must NOT expose tools outside its scope")
 	assert.NotContains(t, names, "everything__get-env", "group must NOT expose tools outside its scope")
+}
+
+func TestE2E_DevMode_ToolGroup_DiscoveryModeIsScoped(t *testing.T) {
+	env := setupE2EServer(t, model.ModeDev)
+	registerEverythingServer(t, env, "")
+
+	resp := env.do(t, http.MethodPost, "/api/v0/tool-groups", map[string]any{
+		"name":           "lazy-group",
+		"included_tools": []string{"everything__echo"},
+	}, "")
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	drain(resp)
+
+	c, initResult := newGroupDiscoveryMCPClient(t, env, "lazy-group", "")
+	assert.Contains(t, initResult.Instructions, "on-demand tool discovery")
+	assert.ElementsMatch(t, discoveryMetaToolNames, listMCPToolNames(t, c))
+
+	overview := callDiscoveryTool(t, c, "discover_tools", map[string]any{})
+	require.False(t, overview.IsError, "discover_tools failed: %s", discoveryToolText(t, overview))
+	var payload struct {
+		Domains []struct {
+			Name      string `json:"name"`
+			ToolCount int64  `json:"tool_count"`
+		} `json:"domains"`
+		TotalTools int64 `json:"total_tools"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(discoveryToolText(t, overview)), &payload))
+	require.Len(t, payload.Domains, 1)
+	assert.Equal(t, "everything", payload.Domains[0].Name)
+	assert.EqualValues(t, 1, payload.Domains[0].ToolCount)
+	assert.EqualValues(t, 1, payload.TotalTools)
+
+	signatures := callDiscoveryTool(t, c, "discover_tools", map[string]any{"domain": "everything"})
+	require.False(t, signatures.IsError, "discover_tools(domain) failed: %s", discoveryToolText(t, signatures))
+	assert.Contains(t, discoveryToolText(t, signatures), "everything__echo(")
+	assert.NotContains(t, discoveryToolText(t, signatures), "everything__get-sum(")
+
+	outsideSchema := callDiscoveryTool(t, c, "get_tool_schema", map[string]any{"tool_name": "everything__get-sum"})
+	require.True(t, outsideSchema.IsError)
+	var schemaError struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(discoveryToolText(t, outsideSchema)), &schemaError))
+	assert.Equal(t, "tool_not_found", schemaError.Code)
+
+	outsideCall := callDiscoveryTool(t, c, "execute_tool", map[string]any{
+		"tool_name": "everything__get-sum",
+		"arguments": map[string]any{"a": 1, "b": 2},
+	})
+	require.True(t, outsideCall.IsError)
+
+	insideCall := callDiscoveryTool(t, c, "execute_tool", map[string]any{
+		"tool_name": "everything__echo",
+		"arguments": map[string]any{"message": "lazy mode works"},
+	})
+	require.False(t, insideCall.IsError, "execute_tool failed: %s", discoveryToolText(t, insideCall))
+	assert.Contains(t, discoveryToolText(t, insideCall), "lazy mode works")
 }
 
 // TestE2E_DevMode_ToolGroup_ViaGroupEndpoint_GetTool verifies that a specific
