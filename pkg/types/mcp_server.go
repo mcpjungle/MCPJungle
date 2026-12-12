@@ -1,6 +1,9 @@
 package types
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // McpServerTransport represents the transport protocol used by an MCP server.
 // All transport types supported by mcpjungle are defined in this file with this type.
@@ -112,6 +115,45 @@ type EnableDisableServerResult struct {
 	ToolsAffected []string `json:"tools_affected"`
 	// PromptsAffected is the number of prompts that were enabled/disabled as a result of this operation
 	PromptsAffected []string `json:"prompts_affected"`
+}
+
+// ToolSyncResult represents the result of reading an MCP server's tool list from
+// its upstream and bringing the registry in line with it.
+type ToolSyncResult struct {
+	// Name is the name of the server whose tools were synced
+	Name string `json:"name"`
+	// ToolsAdded lists the tools that were found upstream but were not registered yet
+	ToolsAdded []string `json:"tools_added"`
+	// ToolsUpdated lists the registered tools whose upstream definition changed
+	ToolsUpdated []string `json:"tools_updated"`
+	// ToolsRemoved lists the registered tools that no longer exist upstream
+	ToolsRemoved []string `json:"tools_removed"`
+}
+
+// ServerToolSyncOutcome reports the sync result for a single MCP server during a batch sync.
+type ServerToolSyncOutcome struct {
+	Name         string   `json:"name"`
+	Status       string   `json:"status"` // "synced" | "error"
+	ToolsAdded   []string `json:"tools_added"`
+	ToolsUpdated []string `json:"tools_updated"`
+	ToolsRemoved []string `json:"tools_removed"`
+	Error        string   `json:"error,omitempty"`
+	DurationMs   int64    `json:"duration_ms"`
+}
+
+// SyncAllServersResult aggregates the result of syncing tools across all registered MCP servers.
+type SyncAllServersResult struct {
+	Trigger       string                  `json:"trigger"` // "startup" | "manual"
+	StartedAt     time.Time               `json:"started_at"`
+	CompletedAt   time.Time               `json:"completed_at"`
+	DurationMs    int64                   `json:"duration_ms"`
+	TotalServers  int                     `json:"total_servers"`
+	SyncedServers int                     `json:"synced_servers"`
+	FailedServers int                     `json:"failed_servers"`
+	TotalAdded    int                     `json:"total_added"`
+	TotalUpdated  int                     `json:"total_updated"`
+	TotalRemoved  int                     `json:"total_removed"`
+	Results       []ServerToolSyncOutcome `json:"results"`
 }
 
 // ValidateTransport validates the input string and returns the corresponding model.McpServerTransport.

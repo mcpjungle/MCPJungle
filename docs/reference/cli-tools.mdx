@@ -123,6 +123,26 @@ mcpjungle deregister context7
   Deregistering a server removes its tools, prompts, and resources immediately. Any connected MCP client relying on them will start failing.
 </Warning>
 
+## `sync`
+
+Reads an MCP server's current tool list from the server and brings the registry in line with it.
+
+```bash
+mcpjungle sync <server-name>
+```
+
+Example:
+
+```bash
+mcpjungle sync context7
+```
+
+Tools the server added are registered, tools it changed are refreshed, and tools it removed are deregistered. The enabled or disabled state of your existing tools is kept.
+
+<Note>
+  Prompts and resources are not synced. To pick up their changes, register the server again with `mcpjungle register --force`.
+</Note>
+
 ## `list`
 
 Lists the entities currently registered in mcpjungle.

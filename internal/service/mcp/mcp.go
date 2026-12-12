@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/mcpjungle/mcpjungle/internal/telemetry"
+	"github.com/mcpjungle/mcpjungle/pkg/types"
 	"gorm.io/gorm"
 )
 
@@ -38,6 +39,20 @@ type MCPService struct {
 	// toolInstances keeps track of all the in-memory mcp.Tool instances, keyed by their unique names.
 	toolInstances map[string]mcp.Tool
 	mu            sync.RWMutex
+
+	// toolSyncMu serializes tool sync DB/proxy commits.
+	toolSyncMu sync.Mutex
+
+	// serverSyncLocks holds per-server mutexes so two syncs of the same server
+	// serialize while different servers can fetch upstream tool lists concurrently.
+	serverSyncLocks sync.Map
+
+	// bulkSyncMu prevents overlapping bulk sync runs (e.g., startup + manual click).
+	bulkSyncMu sync.Mutex
+
+	// lastBulkSyncMu guards lastBulkSync, holding the latest SyncAllServerTools summary.
+	lastBulkSyncMu sync.RWMutex
+	lastBulkSync   *types.SyncAllServersResult
 
 	// toolDeletionCallback is a callback that gets invoked when one or more tools is removed
 	// (deregistered or disabled) from mcpjungle.
@@ -100,6 +115,23 @@ func NewMCPService(c *ServiceConfig) (*MCPService, error) {
 		return nil, fmt.Errorf("failed to initialize MCP proxy server: %w", err)
 	}
 	return s, nil
+}
+
+func (m *MCPService) setLastBulkSync(res *types.SyncAllServersResult) {
+	m.lastBulkSyncMu.Lock()
+	defer m.lastBulkSyncMu.Unlock()
+	m.lastBulkSync = res
+}
+
+// LastBulkSync returns the latest bulk tool sync summary, if any has completed.
+func (m *MCPService) LastBulkSync() *types.SyncAllServersResult {
+	m.lastBulkSyncMu.RLock()
+	defer m.lastBulkSyncMu.RUnlock()
+	if m.lastBulkSync == nil {
+		return nil
+	}
+	cp := *m.lastBulkSync
+	return &cp
 }
 
 // Shutdown gracefully shuts down the MCP service, closing all stateful sessions.

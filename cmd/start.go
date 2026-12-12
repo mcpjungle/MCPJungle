@@ -72,6 +72,10 @@ const (
 
 	// SessionIdleTimeoutSecondsDefault is the default idle timeout in seconds for stateful sessions.
 	SessionIdleTimeoutSecondsDefault = -1
+
+	// AutoSyncOnStartEnvVar controls whether MCPJungle automatically syncs all registered
+	// upstream server tool lists when the server starts (defaults to true).
+	AutoSyncOnStartEnvVar = "MCPJUNGLE_AUTO_SYNC_ON_START"
 )
 
 var (
@@ -80,6 +84,7 @@ var (
 	startServerCmdSQLiteDBPath      string
 	startServerCmdEnterpriseEnabled bool
 	startServerCmdProdEnabled       bool
+	startServerCmdNoAutoSync        bool
 )
 
 var startServerCmd = &cobra.Command{
@@ -148,6 +153,15 @@ func init() {
 		"prod",
 		false,
 		"[DEPRECATED] Alias for --enterprise flag.",
+	)
+	startServerCmd.Flags().BoolVar(
+		&startServerCmdNoAutoSync,
+		"no-auto-sync",
+		false,
+		fmt.Sprintf(
+			"Disable automatic tool list synchronization across registered servers on startup (overrides %s)",
+			AutoSyncOnStartEnvVar,
+		),
 	)
 
 	rootCmd.AddCommand(startServerCmd)
@@ -589,6 +603,17 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
+	// Automatically sync tool lists for all registered servers in the background after startup
+	// so unreachable upstreams never block the gateway from accepting traffic.
+	if shouldAutoSyncOnStart() {
+		go func() {
+			log.Println("[server] Starting automatic startup tool synchronization across registered MCP servers...")
+			if _, err := mcpService.SyncAllServerTools(requestBaseCtx, "startup"); err != nil {
+				log.Printf("[server] Startup tool synchronization failed: %v\n", err)
+			}
+		}()
+	}
+
 	// Block until we receive a shutdown signal
 	sig := <-quit
 	log.Printf("[server] Received signal %v, initiating graceful shutdown...\n", sig)
@@ -606,4 +631,15 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 
 	log.Println("[server] Server gracefully stopped")
 	return nil
+}
+
+func shouldAutoSyncOnStart() bool {
+	if startServerCmdNoAutoSync {
+		return false
+	}
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(AutoSyncOnStartEnvVar)))
+	if v == "0" || v == "false" || v == "no" || v == "off" {
+		return false
+	}
+	return true
 }
