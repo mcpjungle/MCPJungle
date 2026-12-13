@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 )
 
 // listToolsHandler returns a list of all tools, or all tools for a given mcp server if "server" query param is provided
@@ -58,7 +59,24 @@ func (s *Server) invokeToolHandler() gin.HandlerFunc {
 		// remove name from args since it was an input for the api, not for the tool
 		delete(args, "name")
 
-		resp, err := s.mcpService.InvokeTool(c, name, args)
+		clientName := "rest-api"
+		if uVal, ok := c.Get("user"); ok {
+			if u, ok := uVal.(*model.User); ok && u.Username != "" {
+				clientName = u.Username
+			}
+		}
+		ctx := calllog.WithRequestMeta(c.Request.Context(), &calllog.RequestMeta{
+			ClientName:   clientName,
+			ClientIP:     c.ClientIP(),
+			RemoteAddr:   c.Request.RemoteAddr,
+			ForwardedFor: c.GetHeader("X-Forwarded-For"),
+			UserAgent:    c.GetHeader("User-Agent"),
+			Endpoint:     c.Request.URL.Path,
+			Transport:    "http_api",
+			Headers:      calllog.SanitizeHeaders(c.Request.Header),
+		})
+
+		resp, err := s.mcpService.InvokeTool(ctx, name, args)
 		if err != nil {
 			handleServiceError(c, fmt.Errorf("failed to invoke tool: %w", err))
 			return

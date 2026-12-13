@@ -190,6 +190,31 @@ func (sm *SessionManager) SessionCount() int {
 	return len(sm.sessions)
 }
 
+// ManagedSessionSnapshot is a read-only copy of a ManagedSession for dashboard inspection.
+type ManagedSessionSnapshot struct {
+	ServerName     string
+	CreatedAt      time.Time
+	LastUsedAt     time.Time
+	IdleTimeoutSec int
+}
+
+// ListSessions returns snapshots of all currently active stateful upstream sessions.
+func (sm *SessionManager) ListSessions() []ManagedSessionSnapshot {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+
+	out := make([]ManagedSessionSnapshot, 0, len(sm.sessions))
+	for _, s := range sm.sessions {
+		out = append(out, ManagedSessionSnapshot{
+			ServerName:     s.ServerName,
+			CreatedAt:      s.CreatedAt,
+			LastUsedAt:     s.LastUsedAt,
+			IdleTimeoutSec: sm.idleTimeoutSec,
+		})
+	}
+	return out
+}
+
 // startCleanupRoutine starts a background goroutine that periodically cleans up idle sessions.
 func (sm *SessionManager) startCleanupRoutine() {
 	sm.cleanupTicker = time.NewTicker(time.Duration(sessionCleanupIntervalSec) * time.Second)

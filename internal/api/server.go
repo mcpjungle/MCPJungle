@@ -11,6 +11,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/mcpjungle/mcpjungle/internal/dashboardui"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 	"github.com/mcpjungle/mcpjungle/internal/service/config"
 	"github.com/mcpjungle/mcpjungle/internal/service/dashboard"
 	"github.com/mcpjungle/mcpjungle/internal/service/mcp"
@@ -46,6 +47,7 @@ type ServerOptions struct {
 	UserService      *user.UserService
 	ToolGroupService *toolgroup.ToolGroupService
 	DashboardService *dashboard.Service
+	CallLogService   *calllog.Service
 
 	OtelProviders *telemetry.Providers
 	Metrics       telemetry.CustomMetrics
@@ -65,6 +67,7 @@ type Server struct {
 	userService      *user.UserService
 	toolGroupService *toolgroup.ToolGroupService
 	dashboardService *dashboard.Service
+	callLogService   *calllog.Service
 
 	otelProviders *telemetry.Providers
 	metrics       telemetry.CustomMetrics
@@ -106,6 +109,7 @@ func NewServer(opts *ServerOptions) (*Server, error) {
 		userService:           opts.UserService,
 		toolGroupService:      opts.ToolGroupService,
 		dashboardService:      opts.DashboardService,
+		callLogService:        opts.CallLogService,
 		otelProviders:         opts.OtelProviders,
 		metrics:               opts.Metrics,
 		dashboardOAuthResults: make(map[string]dashboardOAuthSessionResult),
@@ -376,6 +380,20 @@ func (s *Server) setupRouter() (*gin.Engine, error) {
 			dashboardAPI.PATCH("/prompts/:name/enabled", s.dashboardSetPromptEnabledHandler())
 			dashboardAPI.GET("/resources", s.dashboardResourcesHandler())
 			dashboardAPI.GET("/diagnostics", s.dashboardDiagnosticsHandler())
+
+			dashboardAPI.GET("/logs", s.dashboardLogsHandler())
+			dashboardAPI.DELETE("/logs", s.dashboardLogsClearHandler())
+			dashboardAPI.GET("/logs/stream", s.dashboardLogsStreamHandler())
+			dashboardAPI.GET("/logs/export", s.dashboardLogsExportHandler())
+			dashboardAPI.GET("/logs/archives", s.dashboardLogArchivesHandler())
+			dashboardAPI.POST("/logs/archives/roll", s.dashboardRollLogArchiveHandler())
+			dashboardAPI.GET("/logs/archives/:fileName/rows", s.dashboardArchiveRowsHandler())
+			dashboardAPI.GET("/logs/archives/:fileName/download", s.dashboardArchiveDownloadHandler())
+			dashboardAPI.DELETE("/logs/archives/:fileName", s.dashboardArchiveDeleteHandler())
+			dashboardAPI.GET("/logs/:id", s.dashboardLogDetailHandler())
+
+			dashboardAPI.GET("/sessions", s.dashboardSessionsHandler())
+			dashboardAPI.DELETE("/sessions/upstream/:serverName", s.dashboardInvalidateUpstreamSessionHandler())
 		}
 	}
 
