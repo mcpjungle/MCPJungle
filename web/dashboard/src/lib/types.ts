@@ -4,6 +4,7 @@ export type AppSection =
   | "tool_groups"
   | "prompts"
   | "resources"
+  | "logs"
   | "diagnostics";
 
 export interface DashboardEmptyState {
@@ -192,4 +193,113 @@ export interface DashboardOAuthSessionResponse {
   server_name?: string;
   expires_at?: string;
   error?: string;
+}
+
+export interface DashboardToolCallSummary {
+  id: number;
+  started_at: string;
+  duration_ms: number;
+  gateway_ms: number;
+  upstream_ms: number;
+  status: "RUNNING" | "SUCCESS" | "ERROR" | "DENIED" | string;
+  call_kind: string;
+  group_name?: string;
+  server_name: string;
+  tool_name: string;
+  canonical_name?: string;
+  transport?: string;
+  client_name: string;
+  client_version?: string;
+  client_ip?: string;
+  remote_addr?: string;
+  forwarded_for?: string;
+  user_agent?: string;
+  endpoint?: string;
+  session_id?: string;
+  jsonrpc_id?: string;
+  error_code?: string;
+  error_message?: string;
+  request_preview?: string;
+  response_preview?: string;
+  request_bytes: number;
+  response_bytes: number;
+  truncated: boolean;
+  source?: "hot" | "archive" | string;
+  archive_file?: string;
+}
+
+export interface DashboardToolCallDetail extends DashboardToolCallSummary {
+  headers?: Record<string, string>;
+  request_raw?: string;
+  response_raw?: string;
+}
+
+export interface DashboardLogListResponse {
+  items: DashboardToolCallSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_more: boolean;
+  source: "hot" | "archive" | string;
+  archive_file?: string;
+}
+
+export interface DashboardLogStreamEvent {
+  type: "call_started" | "call_finished" | "logs_cleared" | "archive_rolled";
+  call?: DashboardToolCallSummary;
+}
+
+export interface DashboardLogArchiveFile {
+  file_name: string;
+  min_log_id: number;
+  max_log_id: number;
+  row_count: number;
+  row_group_count: number;
+  min_started_at: string;
+  max_started_at: string;
+  file_size_bytes: number;
+  raw_bytes_total: number;
+  compression: string;
+  created_at: string;
+}
+
+export interface DashboardLogArchivesResponse {
+  archive_dir: string;
+  hot_row_count: number;
+  max_hot_rows: number;
+  total_archives: number;
+  total_archived_rows: number;
+  total_size_bytes: number;
+  archives: DashboardLogArchiveFile[];
+}
+
+export interface DashboardInboundSession {
+  session_id: string;
+  client_name: string;
+  client_version?: string;
+  client_ip?: string;
+  user_agent?: string;
+  endpoint?: string;
+  group_name?: string;
+  transport?: string;
+  call_count: number;
+  error_count: number;
+  first_seen_at: string;
+  last_active_at: string;
+}
+
+export interface DashboardUpstreamSession {
+  server_name: string;
+  transport?: string;
+  session_mode: string;
+  created_at: string;
+  last_used_at: string;
+  idle_timeout_sec: number;
+  status: string;
+}
+
+export interface DashboardSessionsResponse {
+  inbound_sessions: DashboardInboundSession[];
+  upstream_sessions: DashboardUpstreamSession[];
 }

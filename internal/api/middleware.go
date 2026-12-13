@@ -1,13 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 	"github.com/mcpjungle/mcpjungle/pkg/types"
 )
 
@@ -177,30 +181,137 @@ func (s *Server) checkAuthForMcpProxyAccess() gin.HandlerFunc {
 		// the gin context doesn't get passed down to the MCP proxy server, so we need to
 		// set values in the underlying request's context to be able to access them from proxy.
 		ctx := context.WithValue(c.Request.Context(), "mode", m)
+
+		meta, isInitialize := s.extractInboundRequestMeta(c)
+		ctx = calllog.WithRequestMeta(ctx, meta)
 		c.Request = c.Request.WithContext(ctx)
 
-		if m == model.ModeDev {
-			// no auth is required in case of dev mode
-			c.Next()
-			return
+		if m != model.ModeDev {
+			authHeader := c.GetHeader("Authorization")
+			token := strings.TrimPrefix(authHeader, "Bearer ")
+			if token == "" {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing MCP client access token"})
+				return
+			}
+			client, err := s.mcpClientService.GetClientByToken(token)
+			if err != nil {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid MCP client token"})
+				return
+			}
+
+			if meta.ClientName != "" && meta.ClientName != client.Name {
+				meta.ClientName = fmt.Sprintf("%s (%s)", client.Name, meta.ClientName)
+			} else {
+				meta.ClientName = client.Name
+			}
+			// inject the authenticated MCP client in context for the proxy to use
+			ctx = context.WithValue(c.Request.Context(), "client", client)
+			c.Request = c.Request.WithContext(ctx)
 		}
 
-		authHeader := c.GetHeader("Authorization")
-		token := strings.TrimPrefix(authHeader, "Bearer ")
-		if token == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing MCP client access token"})
-			return
+		if s.callLogService != nil {
+			if isInitialize && meta.SessionID != "" && meta.ClientName != "" {
+				s.callLogService.Sessions().RememberClientInfo(meta.SessionID, meta.ClientName, meta.ClientVersion)
+			}
+			if c.Request.Method == http.MethodGet && strings.Contains(c.Request.URL.Path, "/sse") {
+				s.callLogService.Sessions().TouchSession(*meta)
+			}
 		}
-		client, err := s.mcpClientService.GetClientByToken(token)
-		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid MCP client token"})
-			return
-		}
-
-		// inject the authenticated MCP client in context for the proxy to use
-		ctx = context.WithValue(c.Request.Context(), "client", client)
-		c.Request = c.Request.WithContext(ctx)
 
 		c.Next()
+		s.finalizeProxySession(c, meta, isInitialize)
 	}
+}
+
+func (s *Server) finalizeProxySession(c *gin.Context, meta *calllog.RequestMeta, isInitialize bool) {
+	if s.callLogService == nil {
+		return
+	}
+	respSessionID := c.Writer.Header().Get("Mcp-Session-Id")
+	sessionChanged := respSessionID != "" && respSessionID != meta.SessionID
+	if sessionChanged {
+		meta.SessionID = respSessionID
+	}
+	if !isInitialize && !sessionChanged {
+		return
+	}
+	if meta.SessionID != "" && meta.ClientName != "" {
+		s.callLogService.Sessions().RememberClientInfo(meta.SessionID, meta.ClientName, meta.ClientVersion)
+	}
+	s.callLogService.Sessions().TouchSession(*meta)
+}
+
+func (s *Server) extractInboundRequestMeta(c *gin.Context) (*calllog.RequestMeta, bool) {
+	path := c.Request.URL.Path
+	endpoint := path
+	if c.Request.URL.RawQuery != "" {
+		endpoint += "?" + c.Request.URL.RawQuery
+	}
+
+	transport := "streamable_http"
+	if strings.Contains(path, "/sse") || strings.Contains(path, "/message") {
+		transport = "sse"
+	}
+
+	sessionID := c.GetHeader("Mcp-Session-Id")
+	if sessionID == "" {
+		sessionID = c.Query("sessionId")
+	}
+
+	meta := &calllog.RequestMeta{
+		ClientIP:     c.ClientIP(),
+		RemoteAddr:   c.Request.RemoteAddr,
+		ForwardedFor: c.GetHeader("X-Forwarded-For"),
+		UserAgent:    c.GetHeader("User-Agent"),
+		Endpoint:     endpoint,
+		GroupName:    c.Param("name"),
+		Transport:    transport,
+		SessionID:    sessionID,
+		Headers:      calllog.SanitizeHeaders(c.Request.Header),
+	}
+
+	isInitialize := false
+	// Peek at small JSON-RPC POST bodies to extract jsonrpc id and initialize clientInfo
+	// without consuming the stream needed by mcp-go handlers.
+	if c.Request.Method == http.MethodPost && c.Request.Body != nil {
+		const maxPeek = 128 * 1024
+		bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPeek+1))
+		if err == nil {
+			if len(bodyBytes) > maxPeek {
+				// Restore unread remainder + peeked bytes untouched.
+				c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(bodyBytes), c.Request.Body))
+			} else {
+				c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+				var rpc struct {
+					ID     any    `json:"id"`
+					Method string `json:"method"`
+					Params struct {
+						ClientInfo struct {
+							Name    string `json:"name"`
+							Version string `json:"version"`
+						} `json:"clientInfo"`
+					} `json:"params"`
+				}
+				if json.Unmarshal(bodyBytes, &rpc) == nil {
+					if rpc.ID != nil {
+						meta.JSONRPCID = fmt.Sprint(rpc.ID)
+					}
+					if rpc.Method == "initialize" {
+						isInitialize = true
+						meta.ClientName = rpc.Params.ClientInfo.Name
+						meta.ClientVersion = rpc.Params.ClientInfo.Version
+					}
+				}
+			}
+		}
+	}
+
+	if s.callLogService != nil && meta.ClientName == "" && meta.SessionID != "" {
+		if name, ver := s.callLogService.Sessions().LookupClientInfo(meta.SessionID); name != "" {
+			meta.ClientName = name
+			meta.ClientVersion = ver
+		}
+	}
+
+	return meta, isInitialize
 }

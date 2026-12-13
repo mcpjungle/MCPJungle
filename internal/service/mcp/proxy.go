@@ -7,6 +7,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 	"github.com/mcpjungle/mcpjungle/internal/telemetry"
 	"github.com/mcpjungle/mcpjungle/pkg/apierrors"
 	"github.com/mcpjungle/mcpjungle/pkg/types"
@@ -36,10 +37,43 @@ func (m *MCPService) MCPProxyToolCallHandler(ctx context.Context, request mcp.Ca
 	name := request.Params.Name
 	serverName, toolName, ok := splitServerToolName(name)
 	if !ok {
-		return nil, fmt.Errorf("tool name does not contain a %s separator: %w", serverToolNameSep, apierrors.ErrInvalidInput)
+		err := fmt.Errorf("tool name does not contain a %s separator: %w", serverToolNameSep, apierrors.ErrInvalidInput)
+		if m.callLogService != nil {
+			h := m.callLogService.RecordStart(ctx, calllog.StartInput{
+				CallKind:      calllog.CallKindFromContext(ctx),
+				ServerName:    "gateway",
+				ToolName:      name,
+				CanonicalName: name,
+				Request:       request,
+			})
+			h.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusError,
+				ErrorCode:    "invalid_input",
+				ErrorMessage: err.Error(),
+			})
+		}
+		return nil, err
+	}
+
+	var logHandle *calllog.CallHandle
+	if m.callLogService != nil {
+		logHandle = m.callLogService.RecordStart(ctx, calllog.StartInput{
+			CallKind:      calllog.CallKindFromContext(ctx),
+			ServerName:    serverName,
+			ToolName:      toolName,
+			CanonicalName: name,
+			Request:       request,
+		})
 	}
 
 	if err := authorizeProxyServerAccess(ctx, serverName); err != nil {
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusDenied,
+				ErrorCode:    "forbidden",
+				ErrorMessage: err.Error(),
+			})
+		}
 		return nil, err
 	}
 
@@ -54,15 +88,30 @@ func (m *MCPService) MCPProxyToolCallHandler(ctx context.Context, request mcp.Ca
 		// TODO: differentiate between "server not found" and other errors.
 		// server not found is not an internal error, so outcome should be success.
 		outcome = telemetry.ToolCallOutcomeError
-
-		return nil, fmt.Errorf(
+		retErr := fmt.Errorf(
 			"failed to get details about MCP server %s from DB: %w", serverName, err,
 		)
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusError,
+				ErrorCode:    "server_not_found",
+				ErrorMessage: retErr.Error(),
+			})
+		}
+		return nil, retErr
 	}
 
 	session, err := m.getSession(ctx, server)
 	if err != nil {
 		outcome = telemetry.ToolCallOutcomeError
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusError,
+				Transport:    string(server.Transport),
+				ErrorCode:    "upstream_session_error",
+				ErrorMessage: err.Error(),
+			})
+		}
 		return nil, err
 	}
 	defer session.closeIfApplicable()
@@ -73,14 +122,60 @@ func (m *MCPService) MCPProxyToolCallHandler(ctx context.Context, request mcp.Ca
 	// See https://github.com/mcpjungle/MCPJungle/issues/252
 	request.Header = nil
 
+	upstreamStart := time.Now()
 	res, err := session.client.CallTool(ctx, request)
+	upstreamDur := time.Since(upstreamStart)
 	if err != nil {
 		outcome = telemetry.ToolCallOutcomeError
 		session.invalidateOnError(err) // Invalidate unhealthy stateful sessions
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:           model.ToolCallStatusError,
+				Transport:        string(server.Transport),
+				UpstreamDuration: upstreamDur,
+				ErrorCode:        "upstream_error",
+				ErrorMessage:     err.Error(),
+			})
+		}
+		return res, err
+	}
+
+	if logHandle != nil {
+		status := model.ToolCallStatusSuccess
+		errCode := ""
+		errMsg := ""
+		if res != nil && res.IsError {
+			status = model.ToolCallStatusError
+			errCode = "tool_error"
+			errMsg = extractToolResultErrorText(res)
+		}
+		logHandle.Finish(calllog.FinishInput{
+			Status:           status,
+			Transport:        string(server.Transport),
+			UpstreamDuration: upstreamDur,
+			Response:         res,
+			ErrorCode:        errCode,
+			ErrorMessage:     errMsg,
+		})
 	}
 
 	// forward the request to the upstream MCP server and relay the response back
 	return res, err
+}
+
+func extractToolResultErrorText(res *mcp.CallToolResult) string {
+	if res == nil {
+		return ""
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(mcp.TextContent); ok && tc.Text != "" {
+			if len(tc.Text) > 512 {
+				return tc.Text[:512]
+			}
+			return tc.Text
+		}
+	}
+	return "tool returned isError=true"
 }
 
 // mcpProxyResourceHandler handles resource reads for the MCP proxy server

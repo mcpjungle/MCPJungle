@@ -21,6 +21,7 @@ import (
 	"github.com/mcpjungle/mcpjungle/internal/db"
 	"github.com/mcpjungle/mcpjungle/internal/migrations"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 	"github.com/mcpjungle/mcpjungle/internal/service/config"
 	"github.com/mcpjungle/mcpjungle/internal/service/dashboard"
 	"github.com/mcpjungle/mcpjungle/internal/service/mcp"
@@ -30,6 +31,7 @@ import (
 	"github.com/mcpjungle/mcpjungle/internal/telemetry"
 	"github.com/mcpjungle/mcpjungle/pkg/version"
 	"github.com/spf13/cobra"
+	"gorm.io/gorm"
 )
 
 const (
@@ -72,6 +74,15 @@ const (
 
 	// SessionIdleTimeoutSecondsDefault is the default idle timeout in seconds for stateful sessions.
 	SessionIdleTimeoutSecondsDefault = -1
+
+	// LogArchiveDirEnvVar configures where Parquet+Zstd tool call archives are stored.
+	LogArchiveDirEnvVar = "MCPJUNGLE_LOG_ARCHIVE_DIR"
+
+	// LogMaxHotRowsEnvVar configures how many hot rows are kept in tool_call_logs before auto-archiving.
+	LogMaxHotRowsEnvVar = "MCPJUNGLE_LOG_MAX_HOT_ROWS"
+
+	// LogMaxPayloadBytesEnvVar configures the max per-field payload bytes stored per call.
+	LogMaxPayloadBytesEnvVar = "MCPJUNGLE_LOG_MAX_PAYLOAD_BYTES"
 )
 
 var (
@@ -479,6 +490,11 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 		InitReqTimeoutSec: timeout,
 	})
 
+	callLogService, err := calllog.NewService(buildCallLogConfig(dbConn))
+	if err != nil {
+		return fmt.Errorf("failed to create call log service: %v", err)
+	}
+
 	mcpServiceConfig := &mcp.ServiceConfig{
 		DB:                      dbConn,
 		McpProxyServer:          mcpProxyServer,
@@ -486,6 +502,7 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 		Metrics:                 mcpMetrics,
 		McpServerInitReqTimeout: timeout,
 		SessionManager:          sessionManager,
+		CallLogService:          callLogService,
 	}
 	mcpService, err := mcp.NewMCPService(mcpServiceConfig)
 	if err != nil {
@@ -513,6 +530,7 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 		UserService:       userService,
 		ToolGroupService:  toolGroupService,
 		DashboardService:  dashboardService,
+		CallLogService:    callLogService,
 		OtelProviders:     otelProviders,
 		Metrics:           mcpMetrics,
 	}
@@ -596,14 +614,34 @@ func runStartServer(cmd *cobra.Command, args []string) error {
 	// Gracefully shutdown the MCP service (closes all stateful sessions)
 	mcpService.Shutdown()
 
-	// Gracefully shutdown the HTTP server with a timeout
+	// Gracefully shutdown the HTTP server with a timeout, then flush all pending call logs
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("server forced to shutdown: %v", err)
+	shutdownErr := httpServer.Shutdown(shutdownCtx)
+	callLogService.Shutdown()
+	if shutdownErr != nil {
+		return fmt.Errorf("server forced to shutdown: %v", shutdownErr)
 	}
 
 	log.Println("[server] Server gracefully stopped")
 	return nil
+}
+
+func buildCallLogConfig(dbConn *gorm.DB) calllog.Config {
+	cfg := calllog.Config{
+		DB:         dbConn,
+		ArchiveDir: strings.TrimSpace(os.Getenv(LogArchiveDirEnvVar)),
+	}
+	if v := strings.TrimSpace(os.Getenv(LogMaxHotRowsEnvVar)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.MaxHotRows = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv(LogMaxPayloadBytesEnvVar)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.MaxPayloadBytes = n
+		}
+	}
+	return cfg
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mcpjungle/mcpjungle/internal/model"
+	"github.com/mcpjungle/mcpjungle/internal/service/calllog"
 	"github.com/mcpjungle/mcpjungle/internal/telemetry"
 	"github.com/mcpjungle/mcpjungle/pkg/apierrors"
 	"github.com/mcpjungle/mcpjungle/pkg/types"
@@ -123,6 +124,17 @@ func (m *MCPService) InvokeTool(ctx context.Context, name string, args map[strin
 		return nil, fmt.Errorf("tool name does not contain a %s separator: %w", serverToolNameSep, apierrors.ErrInvalidInput)
 	}
 
+	var logHandle *calllog.CallHandle
+	if m.callLogService != nil {
+		logHandle = m.callLogService.RecordStart(ctx, calllog.StartInput{
+			CallKind:      "api",
+			ServerName:    serverName,
+			ToolName:      toolName,
+			CanonicalName: name,
+			Request:       map[string]any{"name": name, "arguments": args},
+		})
+	}
+
 	// record the tool call metrics when the function returns
 	defer func() {
 		m.metrics.RecordToolCall(ctx, serverName, toolName, outcome, time.Since(started))
@@ -130,15 +142,27 @@ func (m *MCPService) InvokeTool(ctx context.Context, name string, args map[strin
 
 	serverModel, err := m.GetMcpServer(serverName)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"failed to get details about MCP server %s from DB: %w",
-			serverName,
-			err,
-		)
+		retErr := fmt.Errorf("failed to get details about MCP server %s from DB: %w", serverName, err)
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusError,
+				ErrorCode:    "server_not_found",
+				ErrorMessage: retErr.Error(),
+			})
+		}
+		return nil, retErr
 	}
 
 	session, err := m.getSession(ctx, serverModel)
 	if err != nil {
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:       model.ToolCallStatusError,
+				Transport:    string(serverModel.Transport),
+				ErrorCode:    "upstream_session_error",
+				ErrorMessage: err.Error(),
+			})
+		}
 		return nil, err
 	}
 	defer session.closeIfApplicable()
@@ -147,10 +171,22 @@ func (m *MCPService) InvokeTool(ctx context.Context, name string, args map[strin
 	callToolReq.Params.Name = toolName
 	callToolReq.Params.Arguments = args
 
+	upstreamStart := time.Now()
 	callToolResp, err := session.client.CallTool(ctx, callToolReq)
+	upstreamDur := time.Since(upstreamStart)
 	if err != nil {
 		session.invalidateOnError(err) // Invalidate unhealthy stateful sessions
-		return nil, fmt.Errorf("failed to call tool %s on MCP server %s: %w", toolName, serverName, err)
+		retErr := fmt.Errorf("failed to call tool %s on MCP server %s: %w", toolName, serverName, err)
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:           model.ToolCallStatusError,
+				Transport:        string(serverModel.Transport),
+				UpstreamDuration: upstreamDur,
+				ErrorCode:        "upstream_error",
+				ErrorMessage:     retErr.Error(),
+			})
+		}
+		return nil, retErr
 	}
 
 	// NOTE: callToolResp.Content is a list of Content objects.
@@ -161,7 +197,36 @@ func (m *MCPService) InvokeTool(ctx context.Context, name string, args map[strin
 	// Convert MCP response to ToolInvokeResult
 	result, err := m.convertToolCallResToAPIRes(callToolResp)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert MCP response to api response: %w", err)
+		retErr := fmt.Errorf("failed to convert MCP response to api response: %w", err)
+		if logHandle != nil {
+			logHandle.Finish(calllog.FinishInput{
+				Status:           model.ToolCallStatusError,
+				Transport:        string(serverModel.Transport),
+				UpstreamDuration: upstreamDur,
+				Response:         callToolResp,
+				ErrorCode:        "response_decode_error",
+				ErrorMessage:     retErr.Error(),
+			})
+		}
+		return nil, retErr
+	}
+
+	if logHandle != nil {
+		status := model.ToolCallStatusSuccess
+		errCode, errMsg := "", ""
+		if callToolResp != nil && callToolResp.IsError {
+			status = model.ToolCallStatusError
+			errCode = "tool_error"
+			errMsg = extractToolResultErrorText(callToolResp)
+		}
+		logHandle.Finish(calllog.FinishInput{
+			Status:           status,
+			Transport:        string(serverModel.Transport),
+			UpstreamDuration: upstreamDur,
+			Response:         result,
+			ErrorCode:        errCode,
+			ErrorMessage:     errMsg,
+		})
 	}
 
 	outcome = telemetry.ToolCallOutcomeSuccess

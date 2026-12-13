@@ -21,6 +21,7 @@ import type {
 } from "@/lib/types";
 import { CopyButton } from "@/components/CopyButton";
 import { EmptyStateCard } from "@/components/EmptyStateCard";
+import { LogsSection } from "@/components/LogsSection";
 import { NavSidebar } from "@/components/NavSidebar";
 import { SectionCard } from "@/components/SectionCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -118,6 +119,10 @@ const sectionMeta: Record<AppSection, { title: string; subtitle: string }> = {
   resources: {
     title: "Resources",
     subtitle: "Resources registered and proxied through the gateway.",
+  },
+  logs: {
+    title: "Logs",
+    subtitle: "Active sessions, real-time tool call logs, and Parquet+Zstd archives.",
   },
   diagnostics: {
     title: "System Info",
@@ -1753,6 +1758,12 @@ export default function App() {
                   </table>
                 )}
               </SectionCard>
+            ) : null}
+
+            {section === "logs" ? (
+              <LogsSection
+                onFeedback={(tone, message) => setFeedback({ tone, message })}
+              />
             ) : null}
 
             {section === "diagnostics" && diagnostics ? (
