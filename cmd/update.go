@@ -111,7 +111,8 @@ func runUpdateGroup(cmd *cobra.Command, args []string) error {
 	noChangeInServers := len(serversAdded) == 0 && len(serversRemoved) == 0
 	noChangeInExcluded := len(excludedAdded) == 0 && len(excludedRemoved) == 0
 
-	if resp.Old.Description == resp.New.Description && noChangeInTools && noChangeInServers && noChangeInExcluded {
+	if resp.Old.Description == resp.New.Description && noChangeInTools && noChangeInServers && noChangeInExcluded &&
+		resp.Old.IncludeResources == resp.New.IncludeResources && resp.Old.IncludePrompts == resp.New.IncludePrompts {
 		cmd.Printf("No changes detected for Tool Group %s. Nothing was updated.\n", resp.Name)
 		return nil
 	}
@@ -120,6 +121,13 @@ func runUpdateGroup(cmd *cobra.Command, args []string) error {
 
 	if resp.Old.Description != resp.New.Description {
 		cmd.Printf("* Description updated from:\n    %s\nto:\n    %s\n\n", resp.Old.Description, resp.New.Description)
+	}
+
+	if resp.Old.IncludeResources != resp.New.IncludeResources {
+		cmd.Printf("* include_resources: %t → %t\n", resp.Old.IncludeResources, resp.New.IncludeResources)
+	}
+	if resp.Old.IncludePrompts != resp.New.IncludePrompts {
+		cmd.Printf("* include_prompts: %t → %t\n", resp.Old.IncludePrompts, resp.New.IncludePrompts)
 	}
 
 	// Report changes in included_tools

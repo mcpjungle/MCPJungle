@@ -46,6 +46,8 @@ type MCPService struct {
 	// (registered or (re)enabled) in mcpjungle.
 	toolAdditionCallback ToolAdditionCallback
 
+	catalogChangeCallback func()
+
 	metrics telemetry.CustomMetrics
 
 	mcpServerInitReqTimeoutSec int

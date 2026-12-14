@@ -14,7 +14,10 @@ type ToolGroup struct {
 	// ExcludedTools is a list of tools to exclude from the group (useful with IncludedServers).
 	ExcludedTools []string `json:"excluded_tools,omitempty"`
 
-	Description string `json:"description"`
+	// IncludeResources and IncludePrompts opt in to catalog entries from IncludedServers.
+	IncludeResources bool   `json:"include_resources,omitempty"`
+	IncludePrompts   bool   `json:"include_prompts,omitempty"`
+	Description      string `json:"description"`
 }
 
 // ToolGroupEndpoints contains the endpoints a MCP client can use to access a tool group.
