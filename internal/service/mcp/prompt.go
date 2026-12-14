@@ -171,6 +171,7 @@ func (m *MCPService) DisablePrompts(entity string) ([]string, error) {
 
 // setPromptsEnabled does the heavy lifting of enabling or disabling one or more prompts.
 func (m *MCPService) setPromptsEnabled(entity string, enabled bool) ([]string, error) {
+	defer m.notifyCatalogChange()
 	serverName, promptName, ok := splitServerPromptName(entity)
 	if ok {
 		// splitting was successful, so the entity is a prompt name
@@ -272,6 +273,7 @@ func (m *MCPService) setPromptsEnabled(entity string, enabled bool) ([]string, e
 
 // registerServerPrompts fetches all prompts from an MCP server and registers them in the DB.
 func (m *MCPService) registerServerPrompts(ctx context.Context, s *model.McpServer, c *client.Client) error {
+	defer m.notifyCatalogChange()
 	// fetch all prompts from the server so they can be added to the DB
 	resp, err := c.ListPrompts(ctx, mcp.ListPromptsRequest{})
 	if err != nil {
@@ -312,6 +314,7 @@ func (m *MCPService) registerServerPrompts(ctx context.Context, s *model.McpServ
 // deregisterServerPrompts deletes all prompts that belong to an MCP server from the DB.
 // It also removes the prompts from the MCP proxy server.
 func (m *MCPService) deregisterServerPrompts(s *model.McpServer) error {
+	defer m.notifyCatalogChange()
 	// load all prompts for the server from the DB so we can delete them from the MCP proxy
 	prompts, err := m.ListPromptsByServer(s.Name)
 	if err != nil {

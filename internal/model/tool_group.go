@@ -31,6 +31,10 @@ type ToolGroup struct {
 
 	// ExcludedTools contains a list of tool names to exclude from the group.
 	ExcludedTools datatypes.JSON `json:"excluded_tools" gorm:"type:jsonb"`
+
+	// Opt in to resources and prompts from IncludedServers, independently of tool exclusions.
+	IncludeResources bool `json:"include_resources" gorm:"not null;default:false"`
+	IncludePrompts   bool `json:"include_prompts" gorm:"not null;default:false"`
 }
 
 // GetTools unmarshals the IncludedTools JSON array into a slice of strings.

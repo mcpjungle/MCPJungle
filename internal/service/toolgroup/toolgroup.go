@@ -2,6 +2,7 @@
 package toolgroup
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log"
@@ -33,6 +34,9 @@ type ToolGroupService struct {
 	db *gorm.DB
 
 	mcpService *mcp.MCPService
+
+	// Serialize group mutations with registry-driven catalog reconciliation.
+	catalogMu sync.Mutex
 
 	// mcpServers manages the MCP proxy servers for all the tool groups
 	// key: tool group name, value: MCP proxy server
@@ -66,11 +70,15 @@ func NewToolGroupService(db *gorm.DB, mcpService *mcp.MCPService) (*ToolGroupSer
 	if err := s.initToolGroupMCPServers(); err != nil {
 		return nil, fmt.Errorf("failed to initialize tool group MCP servers: %w", err)
 	}
+	mcpService.SetCatalogChangeCallback(s.refreshCatalogs)
 	return s, nil
 }
 
 // CreateToolGroup creates a new tool group in the database and a Proxy MCP server that just exposes the specified tools.
 func (s *ToolGroupService) CreateToolGroup(group *model.ToolGroup) error {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+
 	// validate the tool group name
 	if len(group.Name) == 0 {
 		return fmt.Errorf("tool group name cannot be empty: %w", apierrors.ErrInvalidInput)
@@ -126,6 +134,8 @@ func (s *ToolGroupService) CreateToolGroup(group *model.ToolGroup) error {
 		return fmt.Errorf("failed to create tool group: %w", err)
 	}
 
+	s.projectCurrentCatalog(group, mcpServer, sseMcpServer)
+
 	// finally, add the proxy MCPs to the tool group MCPs manager so that it is ready to serve
 	s.addToolGroupMCPServer(group.Name, mcpServer)
 	s.addToolGroupSseMCPServer(group.Name, sseMcpServer)
@@ -137,6 +147,9 @@ func (s *ToolGroupService) CreateToolGroup(group *model.ToolGroup) error {
 // It returns the configuration of the original tool group before the update.
 // If the tool group does not exist, it returns ErrToolGroupNotFound.
 func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.ToolGroup) (*model.ToolGroup, error) {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+
 	oldGroup, err := s.GetToolGroup(name)
 	if err != nil {
 		if errors.Is(err, ErrToolGroupNotFound) {
@@ -158,7 +171,10 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 	toolsAdded, toolsRemoved := util.DiffTools(oldToolNames, updatedToolNames)
 
 	// if nothing was actually changed in the group, no need to proceed further
-	if updatedGroup.Description == oldGroup.Description && len(toolsAdded) == 0 && len(toolsRemoved) == 0 {
+	if updatedGroup.Description == oldGroup.Description &&
+		updatedGroup.IncludeResources == oldGroup.IncludeResources && updatedGroup.IncludePrompts == oldGroup.IncludePrompts &&
+		bytes.Equal(updatedGroup.IncludedServers, oldGroup.IncludedServers) &&
+		bytes.Equal(updatedGroup.IncludedTools, oldGroup.IncludedTools) && bytes.Equal(updatedGroup.ExcludedTools, oldGroup.ExcludedTools) {
 		return oldGroup, nil
 	}
 
@@ -208,7 +224,14 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 		}
 	}
 
-	// make all the changes together to avoid inconsistent state in case of errors
+	// Persist the replacement configuration, including false and empty values.
+	updatedGroup.Name = name
+	if err := s.db.Model(&model.ToolGroup{}).Where("name = ?", name).Select(
+		"Description", "IncludedTools", "IncludedServers", "ExcludedTools", "IncludeResources", "IncludePrompts",
+	).Updates(updatedGroup).Error; err != nil {
+		return nil, fmt.Errorf("failed to update tool group in DB: %w", err)
+	}
+
 	mcpServer.DeleteTools(normalToolsToRemove...)
 	sseMcpServer.DeleteTools(sseToolsToRemove...)
 
@@ -219,15 +242,7 @@ func (s *ToolGroupService) UpdateToolGroup(name string, updatedGroup *model.Tool
 		sseMcpServer.AddTool(tool, s.mcpService.MCPProxyToolCallHandler)
 	}
 
-	// as a final step, update the tool group record in the database
-	// we only persist this update after successfully updating the in-memory state
-
-	// ensure the group name remains unchanged in the db record
-	updatedGroup.Name = name
-	if err := s.db.Model(&model.ToolGroup{}).Where("name = ?", name).Updates(updatedGroup).Error; err != nil {
-		return nil, fmt.Errorf("failed to update tool group in DB: %w", err)
-	}
-
+	s.projectCurrentCatalog(updatedGroup, mcpServer, sseMcpServer)
 	return oldGroup, nil
 }
 
@@ -270,12 +285,17 @@ func (s *ToolGroupService) ListToolGroups() ([]model.ToolGroup, error) {
 }
 
 func (s *ToolGroupService) DeleteToolGroup(name string) error {
-	s.deleteToolGroupMCPServers(name)
-
-	err := s.db.Unscoped().Where("name = ?", name).Delete(&model.ToolGroup{}).Error
-	if err != nil {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if err := s.db.Unscoped().Where("name = ?", name).Delete(&model.ToolGroup{}).Error; err != nil {
 		return fmt.Errorf("failed to delete toolgroup: %w", err)
 	}
+	// The HTTP layer may still hold the SSE instance until cleanup finishes.
+	normal, _ := s.GetToolGroupMCPServer(name)
+	sse, _ := s.GetToolGroupSseMCPServer(name)
+	empty := &model.ToolGroup{}
+	s.projectCurrentCatalog(empty, normal, sse)
+	s.deleteToolGroupMCPServers(name)
 	return nil
 }
 
@@ -300,26 +320,22 @@ func (s *ToolGroupService) GetToolGroupSseMCPServer(name string) (*server.MCPSer
 // so each tool-group proxy reports the host's version instead of a hardcoded
 // string.
 func (s *ToolGroupService) newMCPServer(groupName string) *server.MCPServer {
-	return server.NewMCPServer(
-		fmt.Sprintf("MCPJungle proxy MCP server for tool group: %s", groupName),
-		version.GetVersion(),
-		server.WithResourceCapabilities(false, false),
-		server.WithToolCapabilities(true),
-		server.WithPromptCapabilities(true),
-		server.WithToolFilter(mcp.ProxyToolFilter),
-	)
+	return s.newGroupProxy(fmt.Sprintf("MCPJungle proxy MCP server for tool group: %s", groupName))
 }
 
 // newSseMCPServer creates a new SSE MCP proxy server for a given tool group name.
 func (s *ToolGroupService) newSseMCPServer(groupName string) *server.MCPServer {
-	return server.NewMCPServer(
-		fmt.Sprintf("MCPJungle proxy MCP server for SSE transport for tool group: %s", groupName),
-		version.GetVersion(),
-		server.WithResourceCapabilities(false, false),
+	return s.newGroupProxy(fmt.Sprintf("MCPJungle proxy MCP server for SSE transport for tool group: %s", groupName))
+}
+
+func (s *ToolGroupService) newGroupProxy(name string) *server.MCPServer {
+	opts := []server.ServerOption{
+		server.WithResourceCapabilities(false, true),
 		server.WithToolCapabilities(true),
 		server.WithPromptCapabilities(true),
 		server.WithToolFilter(mcp.ProxyToolFilter),
-	)
+	}
+	return server.NewMCPServer(name, version.GetVersion(), append(opts, mcp.GroupCatalogOptions()...)...)
 }
 
 // addToolGroupMCPServer adds or updates the MCP proxy server for a given tool group name.
@@ -365,6 +381,7 @@ func (s *ToolGroupService) initToolGroupMCPServers() error {
 	for _, group := range groups {
 		mcpServer := s.newMCPServer(group.Name)
 		sseMcpServer := s.newSseMCPServer(group.Name)
+		s.projectCurrentCatalog(&group, mcpServer, sseMcpServer)
 
 		toolNames, err := group.ResolveEffectiveTools(s.mcpService)
 		if err != nil {

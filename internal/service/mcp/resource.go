@@ -205,6 +205,7 @@ func (m *MCPService) DisableResources(entity string) ([]string, error) {
 }
 
 func (m *MCPService) setResourcesEnabled(entity string, enabled bool) ([]string, error) {
+	defer m.notifyCatalogChange()
 	if validateServerName(entity) == nil {
 		// entity is a valid server name, try to find the server and set all its resources enabled/disabled
 		if s, err := m.GetMcpServer(entity); err == nil {
@@ -300,6 +301,7 @@ func (m *MCPService) setServerResourcesEnabled(s *model.McpServer, enabled bool)
 
 // registerServerResources fetches all resources from an MCP server and registers them in the DB.
 func (m *MCPService) registerServerResources(ctx context.Context, s *model.McpServer, c *client.Client) error {
+	defer m.notifyCatalogChange()
 	resp, err := c.ListResources(ctx, mcp.ListResourcesRequest{})
 	if err != nil {
 		return fmt.Errorf("failed to fetch resources from MCP server %s: %w", s.Name, err)
@@ -341,6 +343,7 @@ func (m *MCPService) registerServerResources(ctx context.Context, s *model.McpSe
 // deregisterServerResources deletes all resources that belong to an MCP server from the DB.
 // It also removes the resources from the MCP proxy server.
 func (m *MCPService) deregisterServerResources(s *model.McpServer) error {
+	defer m.notifyCatalogChange()
 	var resources []model.Resource
 	if err := m.db.Where("server_id = ?", s.ID).Find(&resources).Error; err != nil {
 		return fmt.Errorf("failed to list resources for server %s: %w", s.Name, err)

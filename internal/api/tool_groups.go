@@ -42,8 +42,10 @@ func (s *Server) listToolGroupsHandler() gin.HandlerFunc {
 		resp := make([]*types.ToolGroup, len(groups))
 		for i, g := range groups {
 			resp[i] = &types.ToolGroup{
-				Name:        g.Name,
-				Description: g.Description,
+				Name:             g.Name,
+				Description:      g.Description,
+				IncludeResources: g.IncludeResources,
+				IncludePrompts:   g.IncludePrompts,
 			}
 
 			gTools, err := g.GetTools()
@@ -97,8 +99,10 @@ func (s *Server) getToolGroupHandler() gin.HandlerFunc {
 
 		resp := &types.GetToolGroupResponse{
 			ToolGroup: &types.ToolGroup{
-				Name:        group.Name,
-				Description: group.Description,
+				Name:             group.Name,
+				Description:      group.Description,
+				IncludeResources: group.IncludeResources,
+				IncludePrompts:   group.IncludePrompts,
 			},
 			ToolGroupEndpoints: getToolGroupEndpoints(c, group.Name),
 		}
@@ -206,12 +210,16 @@ func (s *Server) updateToolGroupHandler() gin.HandlerFunc {
 		resp := &types.UpdateToolGroupResponse{
 			Name: name,
 			Old: &types.ToolGroup{
-				Name:        originalConf.Name,
-				Description: originalConf.Description,
+				Name:             originalConf.Name,
+				Description:      originalConf.Description,
+				IncludeResources: originalConf.IncludeResources,
+				IncludePrompts:   originalConf.IncludePrompts,
 			},
 			New: &types.ToolGroup{
-				Name:        input.Name,
-				Description: input.Description,
+				Name:             input.Name,
+				Description:      input.Description,
+				IncludeResources: input.IncludeResources,
+				IncludePrompts:   input.IncludePrompts,
 			},
 		}
 

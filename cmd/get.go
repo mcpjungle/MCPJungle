@@ -122,6 +122,9 @@ func runGetGroup(cmd *cobra.Command, args []string) error {
 	}
 	cmd.Println()
 
+	cmd.Printf("Include resources from included servers: %t\n", group.IncludeResources)
+	cmd.Printf("Include prompts from included servers: %t\n\n", group.IncludePrompts)
+
 	if len(group.ExcludedTools) == 0 {
 		cmd.Println("Excluded Tools: None")
 	} else {
