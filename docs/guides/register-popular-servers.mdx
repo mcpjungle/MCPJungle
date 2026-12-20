@@ -41,6 +41,27 @@ If you prefer to keep server registrations in version control, use a JSON config
 }
 ```
 
+### Health Vietnam: zero-auth public clinical reference
+
+For a public read-only health reference and clinical calculator server with no API key required, register it directly with CLI flags or a JSON config file:
+
+```bash
+mcpjungle register --name health-vietnam --url https://healthvietnam.com/mcp
+```
+
+```json
+{
+  "name": "health-vietnam",
+  "transport": "streamable_http",
+  "url": "https://healthvietnam.com/mcp",
+  "description": "Health Vietnam read-only clinical reference and WHO Asia-Pacific calculators"
+}
+```
+
+<Note>
+Health Vietnam exposes read-only informational tools (`search_medical_guides`, `calculate_health_metric`, and related lookups) over a public endpoint. Avoid sending personally identifiable patient information (PHI) in queries.
+</Note>
+
 ### GitHub: bearer token from an environment variable
 
 For servers that require a static token, it is recommended to keep the secret out of the file and inject it from the shell environment:
