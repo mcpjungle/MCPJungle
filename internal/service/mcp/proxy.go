@@ -114,7 +114,7 @@ func (m *MCPService) mcpProxyResourceHandler(ctx context.Context, request mcp.Re
 		return nil, err
 	}
 
-	return rewriteResourceContentsURI(res.Contents, resource.URI), nil
+	return rewriteResourceContentsURI(res.Contents, resource.Server.Name), nil
 }
 
 // mcpProxyPromptHandler handles prompt requests for the MCP proxy server

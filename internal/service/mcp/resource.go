@@ -67,22 +67,24 @@ func parseResourceURI(resourceURI string) (string, string, error) {
 	return serverName, string(decodedOriginalURI), nil
 }
 
-// rewriteResourceContentsURI rewrites the URI field in each item of the resource contents to the given resource URI.
-// This is necessary because the original resource contents returned by the upstream MCP server will have the original
-// resource URI, which cannot be accessed by clients. By rewriting the URI to the new resource URI, clients can use
-// the URIs in the resource contents to access the resources through mcpjungle.
-func rewriteResourceContentsURI(contents []mcp.ResourceContents, resourceURI string) []mcp.ResourceContents {
+// rewriteResourceContentsURI rewrites the URI field of each item in the resource contents to its
+// MCPJungle-assigned public URI. This is necessary because the original resource contents returned
+// by the upstream MCP server carry the upstream URI, which clients cannot access. Each item is
+// remapped by its own URI (not the requested one): a single resources/read may return contents of
+// multiple resources, and collapsing them onto the requested URI would mislabel sibling items and
+// make them unreachable through the gateway.
+func rewriteResourceContentsURI(contents []mcp.ResourceContents, serverName string) []mcp.ResourceContents {
 	rewritten := make([]mcp.ResourceContents, 0, len(contents))
 	for _, content := range contents {
 		if textContent, ok := mcp.AsTextResourceContents(content); ok {
 			c := *textContent
-			c.URI = resourceURI
+			c.URI = buildResourceURI(serverName, textContent.URI)
 			rewritten = append(rewritten, c)
 			continue
 		}
 		if blobContent, ok := mcp.AsBlobResourceContents(content); ok {
 			c := *blobContent
-			c.URI = resourceURI
+			c.URI = buildResourceURI(serverName, blobContent.URI)
 			rewritten = append(rewritten, c)
 			continue
 		}
@@ -181,7 +183,11 @@ func (m *MCPService) ReadResource(ctx context.Context, uri string) (*types.Resou
 		if err := json.Unmarshal(raw, &content); err != nil {
 			return nil, fmt.Errorf("failed to deserialize resource content: %w", err)
 		}
-		content["uri"] = resource.URI
+		// Remap each item by its own upstream URI, not the requested one:
+		// a single read may return contents of multiple resources.
+		if itemURI, ok := content["uri"].(string); ok && itemURI != "" {
+			content["uri"] = buildResourceURI(resource.Server.Name, itemURI)
+		}
 		contents = append(contents, content)
 	}
 

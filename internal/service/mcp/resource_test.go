@@ -496,3 +496,34 @@ func TestMCPProxyResourceHandlerRoutesDuplicateUpstreamURIs(t *testing.T) {
 	assert.Equal(t, "from second server", textContent.Text)
 	assert.Equal(t, buildResourceURI("test-server-2", "resource://shared/status"), textContent.URI)
 }
+
+func TestRewriteResourceContentsURIRemapsEachItemByItsOwnURI(t *testing.T) {
+	contents := []mcp.ResourceContents{
+		mcp.TextResourceContents{
+			URI:      "mock://doc/1",
+			MIMEType: "text/plain",
+			Text:     "content of mock://doc/1",
+		},
+		mcp.TextResourceContents{
+			URI:      "mock://doc/2",
+			MIMEType: "text/plain",
+			Text:     "content of sibling mock://doc/2",
+		},
+		mcp.BlobResourceContents{
+			URI:      "mock://doc/3",
+			MIMEType: "application/octet-stream",
+			Blob:     "base64data",
+		},
+	}
+
+	rewritten := rewriteResourceContentsURI(contents, "mock2")
+	require.Len(t, rewritten, 3)
+
+	// Each item keeps its own identity: the requested item maps back to its
+	// public URI and siblings keep distinct, re-readable public URIs.
+	assert.Equal(t, buildResourceURI("mock2", "mock://doc/1"), rewritten[0].(mcp.TextResourceContents).URI)
+	assert.Equal(t, buildResourceURI("mock2", "mock://doc/2"), rewritten[1].(mcp.TextResourceContents).URI)
+	assert.Equal(t, buildResourceURI("mock2", "mock://doc/3"), rewritten[2].(mcp.BlobResourceContents).URI)
+	assert.Equal(t, "content of sibling mock://doc/2", rewritten[1].(mcp.TextResourceContents).Text)
+	assert.NotEqual(t, rewritten[0].(mcp.TextResourceContents).URI, rewritten[1].(mcp.TextResourceContents).URI)
+}
