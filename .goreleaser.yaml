@@ -27,21 +27,9 @@ builds:
     ldflags:
       - -s -w -X github.com/mcpjungle/mcpjungle/pkg/version.Version={{.Version}}
     env:
+    # CGO is explicitly disabled for all targets, including darwin.
       - CGO_ENABLED=0
       - GOWORK=off
-    overrides:
-      # macOS builds - use CGO for better compatibility
-      # overrides for darwin builds to enable CGO
-      - goos: darwin
-        goarch: amd64
-        env:
-          - CGO_ENABLED=1
-          - GOWORK=off
-      - goos: darwin
-        goarch: arm64
-        env:
-          - CGO_ENABLED=1
-          - GOWORK=off
 
 archives:
   - formats: [tar.gz]
