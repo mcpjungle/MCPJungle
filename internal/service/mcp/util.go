@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -264,6 +265,31 @@ func initializeHTTPClient(ctx context.Context, c *client.Client, url string, ini
 	return c.Initialize(initCtx, defaultHTTPInitializeRequest(url))
 }
 
+// upstreamOAuthRefreshLocks serializes upstream OAuth token refreshes per MCP
+// server across all clients in the process.
+//
+// Stateless upstreams create a new client (and a new mcp-go OAuth handler) for
+// every call, so two concurrent calls can both refresh an expired token with the
+// same stored refresh token. If the upstream rotates refresh tokens, the slower
+// write can persist a token the upstream has already invalidated, which breaks
+// every later call until the server is re-authorized.
+var upstreamOAuthRefreshLocks sync.Map // MCP server name -> *sync.Mutex
+
+// lockUpstreamOAuthRefresh acquires the per-server upstream OAuth refresh lock
+// and returns the function that releases it.
+func lockUpstreamOAuthRefresh(serverName string) func() {
+	muAny, _ := upstreamOAuthRefreshLocks.LoadOrStore(serverName, &sync.Mutex{})
+	mu := muAny.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// hasStoredUpstreamOAuthTokens reports whether the stored token row contains
+// upstream OAuth credentials that require an OAuth-capable client.
+func hasStoredUpstreamOAuthTokens(tokenModel *model.UpstreamOAuthToken) bool {
+	return tokenModel.AccessToken != "" || tokenModel.RefreshToken != ""
+}
+
 // createHTTPMcpServerConn creates and initializes a streamable HTTP client for
 // an upstream MCP server. When useStoredUpstreamAuth is true, it attempts to
 // attach any stored upstream OAuth credentials loaded from the DB.
@@ -285,9 +311,21 @@ func createHTTPMcpServerConn(
 
 	if useStoredUpstreamAuth && db != nil {
 		tokenModel, err := getStoredUpstreamOAuthToken(db, s.Name)
-		if err == nil {
-			hasStoredOAuthTokens := tokenModel.AccessToken != "" || tokenModel.RefreshToken != ""
-			if hasStoredOAuthTokens {
+		if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+			return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
+		}
+		if err == nil && hasStoredUpstreamOAuthTokens(tokenModel) {
+			// Hold the per-server refresh lock before reading the token again so a
+			// concurrent call that already refreshed is reused instead of refreshed
+			// a second time with the same (possibly rotated) refresh token.
+			unlock := lockUpstreamOAuthRefresh(s.Name)
+			defer unlock()
+
+			tokenModel, err = getStoredUpstreamOAuthToken(db, s.Name)
+			if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+				return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
+			}
+			if err == nil && hasStoredUpstreamOAuthTokens(tokenModel) {
 				scopes, err := scopesFromJSON(tokenModel.Scopes)
 				if err != nil {
 					return nil, fmt.Errorf("failed to decode stored OAuth scopes for server %s: %w", s.Name, err)
@@ -309,8 +347,6 @@ func createHTTPMcpServerConn(
 					return nil, fmt.Errorf("failed to create OAuth streamable HTTP client for MCP server: %w", err)
 				}
 			}
-		} else if !errors.Is(err, apierrors.ErrNotFound) {
-			return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
 		}
 	}
 
@@ -460,9 +496,21 @@ func createSSEMcpServerConn(
 	}
 
 	if useStoredUpstreamAuth && db != nil {
-		if tokenModel, err := getStoredUpstreamOAuthToken(db, s.Name); err == nil {
-			hasStoredOAuthTokens := tokenModel.AccessToken != "" || tokenModel.RefreshToken != ""
-			if hasStoredOAuthTokens {
+		tokenModel, err := getStoredUpstreamOAuthToken(db, s.Name)
+		if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+			return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
+		}
+		if err == nil && hasStoredUpstreamOAuthTokens(tokenModel) {
+			// See createHTTPMcpServerConn: serialize token refreshes across clients
+			// and re-read the token after acquiring the lock.
+			unlock := lockUpstreamOAuthRefresh(s.Name)
+			defer unlock()
+
+			tokenModel, err = getStoredUpstreamOAuthToken(db, s.Name)
+			if err != nil && !errors.Is(err, apierrors.ErrNotFound) {
+				return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
+			}
+			if err == nil && hasStoredUpstreamOAuthTokens(tokenModel) {
 				scopes, err := scopesFromJSON(tokenModel.Scopes)
 				if err != nil {
 					return nil, fmt.Errorf("failed to decode stored OAuth scopes for server %s: %w", s.Name, err)
@@ -484,8 +532,6 @@ func createSSEMcpServerConn(
 					return nil, fmt.Errorf("failed to create OAuth SSE client for MCP server: %w", err)
 				}
 			}
-		} else if !errors.Is(err, apierrors.ErrNotFound) {
-			return nil, fmt.Errorf("failed to load stored OAuth token for server %s: %w", s.Name, err)
 		}
 	}
 	if c == nil {

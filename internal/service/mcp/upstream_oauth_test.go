@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,6 +133,178 @@ func newOAuthCapableService(t *testing.T) (*MCPService, *testhelpers.TestDBSetup
 	t.Cleanup(service.Shutdown)
 
 	return service, setup
+}
+
+// rotatingOAuthUpstream is a mock OAuth authorization server and MCP upstream
+// that rotates refresh tokens on every refresh and rejects reused refresh
+// tokens, mirroring providers such as @cloudflare/workers-oauth-provider.
+type rotatingOAuthUpstream struct {
+	server *httptest.Server
+
+	mu           sync.Mutex
+	accessToken  string
+	refreshToken string
+	refreshCalls int
+}
+
+func (u *rotatingOAuthUpstream) refreshCount() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.refreshCalls
+}
+
+func newRotatingOAuthUpstream(t *testing.T) *rotatingOAuthUpstream {
+	t.Helper()
+
+	upstreamMCP := mcpserver.NewMCPServer("rotating-oauth-upstream", "0.1.0")
+	upstreamMCP.AddTool(
+		mcp.NewTool("echo", mcp.WithDescription("Echoes the msg argument"), mcp.WithString("msg", mcp.Required())),
+		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			msg, _ := req.GetArguments()["msg"].(string)
+			return mcp.NewToolResultText("rotating echo: " + msg), nil
+		},
+	)
+	streamable := mcpserver.NewStreamableHTTPServer(upstreamMCP)
+
+	upstream := &rotatingOAuthUpstream{
+		accessToken:  "access-0",
+		refreshToken: "refresh-0",
+	}
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"authorization_servers": []string{upstream.server.URL},
+			"resource":              upstream.server.URL + "/mcp",
+		})
+	})
+
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                   upstream.server.URL,
+			"authorization_endpoint":   upstream.server.URL + "/authorize",
+			"token_endpoint":           upstream.server.URL + "/token",
+			"registration_endpoint":    upstream.server.URL + "/register",
+			"response_types_supported": []string{"code"},
+		})
+	})
+
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, r.ParseForm())
+
+		upstream.mu.Lock()
+		defer upstream.mu.Unlock()
+
+		if r.Form.Get("grant_type") != "refresh_token" {
+			http.Error(w, "unsupported grant type", http.StatusBadRequest)
+			return
+		}
+		if r.Form.Get("refresh_token") != upstream.refreshToken {
+			// The upstream has already rotated away from this refresh token, so the
+			// whole grant is now unusable. This is what turns a duplicated refresh
+			// into a permanent authorization loss.
+			upstream.accessToken = ""
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+			return
+		}
+
+		// Widen the read-refresh-save window so a second concurrent refresh would
+		// realistically observe and reuse the same stale refresh token.
+		time.Sleep(200 * time.Millisecond)
+
+		upstream.refreshCalls++
+		upstream.accessToken = fmt.Sprintf("access-%d", upstream.refreshCalls)
+		upstream.refreshToken = fmt.Sprintf("refresh-%d", upstream.refreshCalls)
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  upstream.accessToken,
+			"token_type":    "Bearer",
+			"refresh_token": upstream.refreshToken,
+			"expires_in":    3600,
+			"scope":         "mcp.read",
+		})
+	})
+
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream.mu.Lock()
+		valid := upstream.accessToken != "" && r.Header.Get("Authorization") == "Bearer "+upstream.accessToken
+		upstream.mu.Unlock()
+		if !valid {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte("unauthorized"))
+			return
+		}
+		streamable.ServeHTTP(w, r)
+	}))
+
+	upstream.server = httptest.NewServer(mux)
+	t.Cleanup(upstream.server.Close)
+	return upstream
+}
+
+// TestInvokeTool_ConcurrentCallsRefreshUpstreamOAuthTokenOnce is the regression
+// test for https://github.com/mcpjungle/MCPJungle/issues/356.
+//
+// Stateless upstreams create a fresh OAuth handler for every call, so concurrent
+// calls used to refresh the same stored refresh token twice. With a rotating
+// upstream the slower write persisted an already-invalidated token and every
+// later call failed until the server was re-authorized.
+func TestInvokeTool_ConcurrentCallsRefreshUpstreamOAuthTokenOnce(t *testing.T) {
+	service, setup := newOAuthCapableService(t)
+
+	// A single connection keeps the in-memory SQLite schema visible to every
+	// goroutine; the refresh lock is what coordinates the token, not the DB.
+	sqlDB, err := setup.DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+
+	upstream := newRotatingOAuthUpstream(t)
+
+	server := newOAuthHTTPServerModel(t, upstream.server.URL+"/mcp")
+	require.NoError(t, setup.DB.Create(server).Error)
+
+	require.NoError(t, setup.DB.Create(&model.UpstreamOAuthToken{
+		ServerName:   server.Name,
+		Transport:    types.TransportStreamableHTTP,
+		ClientID:     "mock-client-id",
+		AccessToken:  "access-0",
+		TokenType:    "Bearer",
+		RefreshToken: "refresh-0",
+		ExpiresAt:    time.Now().Add(-time.Minute).UTC(),
+	}).Error)
+
+	const concurrency = 4
+	var wg sync.WaitGroup
+	errs := make([]error, concurrency)
+	start := make(chan struct{})
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = service.InvokeTool(context.Background(), server.Name+"__echo", map[string]any{"msg": "hello"})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		require.NoErrorf(t, err, "concurrent tool call %d must succeed", i)
+	}
+	require.Equal(t, 1, upstream.refreshCount(), "concurrent calls must trigger exactly one upstream refresh")
+
+	var stored model.UpstreamOAuthToken
+	require.NoError(t, setup.DB.Where("server_name = ?", server.Name).First(&stored).Error)
+	require.Equal(t, "refresh-1", stored.RefreshToken, "the rotated refresh token must be the one persisted")
+
+	// The persisted token must remain usable for the next refresh cycle.
+	require.NoError(t, setup.DB.Model(&stored).Update("expires_at", time.Now().Add(-time.Minute).UTC()).Error)
+	_, err = service.InvokeTool(context.Background(), server.Name+"__echo", map[string]any{"msg": "again"})
+	require.NoError(t, err)
+	require.Equal(t, 2, upstream.refreshCount(), "the rotated token must still work for the next refresh")
 }
 
 func newOAuthHTTPServerModel(t *testing.T, upstreamURL string) *model.McpServer {
