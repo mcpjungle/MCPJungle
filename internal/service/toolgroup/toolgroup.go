@@ -248,6 +248,43 @@ func (s *ToolGroupService) ResolveEffectiveTools(name string) ([]string, error) 
 	return tools, nil
 }
 
+// ResolveEffectiveServers returns the MCP servers that currently contribute at
+// least one effective tool to the specified tool group.
+//
+// It reads the live group proxy servers, so tools that were removed or disabled
+// no longer grant access to their server. Unknown or deleted groups resolve to
+// no servers, which makes tool-group based client access fail closed.
+func (s *ToolGroupService) ResolveEffectiveServers(name string) []string {
+	httpProxy, hasHTTPProxy := s.GetToolGroupMCPServer(name)
+	sseProxy, hasSSEProxy := s.GetToolGroupSseMCPServer(name)
+	if !hasHTTPProxy && !hasSSEProxy {
+		return []string{}
+	}
+
+	servers := make(map[string]struct{})
+	collect := func(proxy *server.MCPServer) {
+		if proxy == nil {
+			return
+		}
+		for toolName := range proxy.ListTools() {
+			serverName, _, ok := mcp.SplitServerToolName(toolName)
+			if !ok || serverName == "" {
+				continue
+			}
+			servers[serverName] = struct{}{}
+		}
+	}
+	collect(httpProxy)
+	collect(sseProxy)
+
+	result := make([]string, 0, len(servers))
+	for serverName := range servers {
+		result = append(result, serverName)
+	}
+	sort.Strings(result)
+	return result
+}
+
 // GetToolGroup retrieves a tool group by name from the database.
 func (s *ToolGroupService) GetToolGroup(name string) (*model.ToolGroup, error) {
 	var group model.ToolGroup

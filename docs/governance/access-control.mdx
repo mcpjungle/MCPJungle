@@ -39,6 +39,24 @@ Send this token in the `Authorization: Bearer {token}` HTTP header.
   This is highly discouraged in production environments. Prefer explicit allow-lists so each client only gets access to the servers it actually needs.
 </Tip>
 
+## Bind a client to a tool group
+
+Instead of copying every server of a tool group into the allow-list, you can bind a client to one or more groups:
+
+```bash
+mcpjungle create mcp-client cursor-local --allow-group "development"
+```
+
+A group binding grants access to the MCP servers that currently contribute tools to that group, so adding or removing tools/servers in the group takes effect on the client's next request, without updating or re-issuing the client token.
+
+<Note>
+  A bound group that is deleted or has no enabled tools grants no servers. Access fails closed rather than keeping stale permissions.
+
+  Bindings are additive with `--allow`: the client can access the union of its static allow-list and its bound groups.
+</Note>
+
+Run `mcpjungle list mcp-clients` to inspect both the configured bindings and the effective allowed servers of each client.
+
 ## Use the token from an MCP client
 
 Your MCP client or bridge must send the token in the `Authorization` header.

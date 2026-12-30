@@ -78,6 +78,7 @@ var createToolGroupCmd = &cobra.Command{
 
 var (
 	createMcpClientCmdAllowedServers string
+	createMcpClientCmdAllowedGroups  string
 	createMcpClientCmdDescription    string
 	createMcpClientCmdAccessToken    string
 	createMcpClientCmdConfigFilePath string
@@ -95,6 +96,14 @@ func init() {
 		"",
 		"Comma-separated list of MCP servers that this client is allowed to access.\n"+
 			"By default, the list is empty, meaning the client cannot access any MCP servers.",
+	)
+	createMcpClientCmd.Flags().StringVar(
+		&createMcpClientCmdAllowedGroups,
+		"allow-group",
+		"",
+		"Comma-separated list of tool groups that this client is bound to.\n"+
+			"The client can access whichever MCP servers currently contribute tools to those groups,\n"+
+			"so group changes apply without re-issuing the client token.",
 	)
 	createMcpClientCmd.Flags().StringVar(
 		&createMcpClientCmdDescription,
@@ -158,9 +167,10 @@ func runCreateMcpClient(cmd *cobra.Command, args []string) error {
 		// no config file provided, use command line args
 		allowList := parseAllowList(createMcpClientCmdAllowedServers, cmd)
 		client = &types.McpClient{
-			Name:        args[0],
-			Description: createMcpClientCmdDescription,
-			AllowList:   allowList,
+			Name:              args[0],
+			Description:       createMcpClientCmdDescription,
+			AllowList:         allowList,
+			AllowedToolGroups: parseCommaSeparatedList(createMcpClientCmdAllowedGroups),
 		}
 		if createMcpClientCmdAccessToken != "" {
 			client.AccessToken = createMcpClientCmdAccessToken
@@ -178,9 +188,10 @@ func runCreateMcpClient(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("config file must define a client name")
 		}
 		client = &types.McpClient{
-			Name:        config.Name,
-			Description: config.Description,
-			AllowList:   config.AllowMcpServers,
+			Name:              config.Name,
+			Description:       config.Description,
+			AllowList:         config.AllowMcpServers,
+			AllowedToolGroups: config.AllowedToolGroups,
 		}
 		accessToken, err := resolveAccessTokenFromConfig(config.AccessToken, config.AccessTokenRef)
 		if err != nil {
@@ -215,7 +226,11 @@ func runCreateMcpClient(cmd *cobra.Command, args []string) error {
 
 	if len(client.AllowList) > 0 {
 		cmd.Println("Servers accessible: " + strings.Join(client.AllowList, ","))
-	} else {
+	}
+	if len(client.AllowedToolGroups) > 0 {
+		cmd.Println("Tool groups accessible: " + strings.Join(client.AllowedToolGroups, ","))
+	}
+	if len(client.AllowList) == 0 && len(client.AllowedToolGroups) == 0 {
 		cmd.Println("This client does not have access to any MCP servers.")
 	}
 
@@ -351,19 +366,31 @@ func readUserConfig(filePath string) (*types.UserConfig, error) {
 }
 
 // parseAllowList parses a comma-separated string of allowed MCP servers into a slice.
+// It warns when the wildcard operator is used.
 func parseAllowList(input string, cmd *cobra.Command) []string {
-	allowList := make([]string, 0)
-	for _, s := range strings.Split(input, ",") {
-		trimmed := strings.TrimSpace(s)
-		if trimmed != "" {
-			allowList = append(allowList, trimmed)
-		}
-		if trimmed == types.AllowAllMcpServers {
+	allowList := parseCommaSeparatedList(input)
+	for _, entry := range allowList {
+		if entry == types.AllowAllMcpServers {
 			warnAllowAll(cmd)
+			break
 		}
 	}
 
 	return allowList
+}
+
+// parseCommaSeparatedList splits a comma-separated string into a slice of
+// non-empty, trimmed values.
+func parseCommaSeparatedList(input string) []string {
+	result := make([]string, 0)
+	for _, s := range strings.Split(input, ",") {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+
+	return result
 }
 
 // resolveAccessTokenFromConfig resolves the access token from the provided config.

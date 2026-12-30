@@ -51,6 +51,10 @@ func (m *McpClientService) CreateClient(client model.McpClient) (*model.McpClien
 	if client.AllowList == nil {
 		client.AllowList = []byte("[]")
 	}
+	// Initialize AllowedToolGroups with empty array if not provided
+	if client.AllowedToolGroups == nil {
+		client.AllowedToolGroups = []byte("[]")
+	}
 
 	if err := m.db.Create(&client).Error; err != nil {
 		return nil, err

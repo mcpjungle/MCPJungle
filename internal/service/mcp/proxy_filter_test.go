@@ -55,6 +55,20 @@ func TestMcpProxyToolFilter(t *testing.T) {
 			},
 			wantNames: []string{"time__get_current_time", "deepwiki__search_wiki"},
 		},
+		{
+			name: "enterprise mode allows servers resolved from tool group bindings",
+			mode: model.ModeEnterprise,
+			client: &model.McpClient{
+				Name:                    "cursor",
+				AllowList:               datatypes.JSON(`[]`),
+				EffectiveAllowedServers: []string{"time"},
+			},
+			tools: []mcp.Tool{
+				{Name: "time__get_current_time"},
+				{Name: "deepwiki__search_wiki"},
+			},
+			wantNames: []string{"time__get_current_time"},
+		},
 	}
 
 	for _, tt := range tests {

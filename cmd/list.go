@@ -271,7 +271,14 @@ func runListMcpClients(cmd *cobra.Command, args []string) error {
 
 		if len(c.AllowList) > 0 {
 			fmt.Println("Allowed servers: " + strings.Join(c.AllowList, ","))
-		} else {
+		}
+		if len(c.AllowedToolGroups) > 0 {
+			fmt.Println("Allowed tool groups: " + strings.Join(c.AllowedToolGroups, ","))
+		}
+		if len(c.EffectiveAllowedServers) > 0 {
+			fmt.Println("Effective allowed servers: " + strings.Join(c.EffectiveAllowedServers, ","))
+		}
+		if len(c.AllowList) == 0 && len(c.AllowedToolGroups) == 0 {
 			fmt.Println("This client does not have access to any MCP servers.")
 		}
 

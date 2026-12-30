@@ -190,6 +190,7 @@ Used with `mcpjungle create mcp-client --conf <file>` (enterprise mode).
 {
   "name": "cursor-local",
   "allowed_servers": ["calculator", "github"],
+  "allowed_tool_groups": ["development"],
   "access_token": "my_secret_token_123",
   "access_token_ref": {
     "file": "/run/secrets/mcpjungle_token",
@@ -202,6 +203,7 @@ Used with `mcpjungle create mcp-client --conf <file>` (enterprise mode).
 |---|---|---|---|
 | `name` | string | Yes | Unique name for this MCP client. |
 | `allowed_servers` | string array | No | Server names the client may access. Use `"*"` to allow all servers. Omit to deny all. |
+| `allowed_tool_groups` | string array | No | Tool groups the client is bound to. The client can access the servers that currently contribute tools to those groups, so group changes apply without re-issuing the token. |
 | `access_token` | string | No | Inline token value. For testing only. |
 | `access_token_ref.file` | string | No | Path to a plain-text file containing only the token string. |
 | `access_token_ref.env` | string | No | Name of an environment variable containing the token string. |

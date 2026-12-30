@@ -1,10 +1,12 @@
 package toolgroup
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
 
+	mcpmodel "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/mcpjungle/mcpjungle/internal/model"
 	"github.com/mcpjungle/mcpjungle/internal/service/mcp"
@@ -373,4 +375,53 @@ func TestNewSseMCPServer_AdvertisesCurrentVersion(t *testing.T) {
 		"MCPJungle proxy MCP server for SSE transport for tool group: group-a",
 		version.GetVersion(),
 	)
+}
+
+func TestResolveEffectiveServers(t *testing.T) {
+	newProxy := func(t *testing.T, toolNames ...string) *server.MCPServer {
+		t.Helper()
+		proxy := server.NewMCPServer("test-group-proxy", "0.1.0")
+		handler := func(ctx context.Context, req mcpmodel.CallToolRequest) (*mcpmodel.CallToolResult, error) {
+			return mcpmodel.NewToolResultText("ok"), nil
+		}
+		for _, name := range toolNames {
+			proxy.AddTool(mcpmodel.NewTool(name), handler)
+		}
+		return proxy
+	}
+
+	httpProxy := newProxy(t, "svc-a__one", "svc-b__two")
+	sseProxy := newProxy(t, "svc-c__three")
+	emptyProxy := newProxy(t)
+
+	s := &ToolGroupService{
+		mcpServers: map[string]*server.MCPServer{
+			"development": httpProxy,
+			"empty":       emptyProxy,
+		},
+		sseMcpServers: map[string]*server.MCPServer{
+			"development": sseProxy,
+		},
+	}
+
+	got := s.ResolveEffectiveServers("development")
+	want := []string{"svc-a", "svc-b", "svc-c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ResolveEffectiveServers(development) = %v, want %v", got, want)
+	}
+
+	if got := s.ResolveEffectiveServers("empty"); len(got) != 0 {
+		t.Fatalf("group without tools must resolve to no servers, got %v", got)
+	}
+	if got := s.ResolveEffectiveServers("deleted-group"); len(got) != 0 {
+		t.Fatalf("unknown group must resolve to no servers, got %v", got)
+	}
+
+	// Removing the last tool of a server revokes access to that server.
+	httpProxy.DeleteTools("svc-b__two")
+	got = s.ResolveEffectiveServers("development")
+	want = []string{"svc-a", "svc-c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ResolveEffectiveServers(development) after tool removal = %v, want %v", got, want)
+	}
 }

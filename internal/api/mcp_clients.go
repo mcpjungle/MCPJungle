@@ -14,6 +14,11 @@ func (s *Server) listMcpClientsHandler() gin.HandlerFunc {
 			handleServiceError(c, err)
 			return
 		}
+		// Surface both the configured tool group bindings and the servers they
+		// currently grant so operators can spot drift.
+		for _, client := range clients {
+			s.resolveClientToolGroups(client)
+		}
 		c.JSON(http.StatusOK, clients)
 	}
 }
@@ -35,6 +40,7 @@ func (s *Server) createMcpClientHandler() gin.HandlerFunc {
 			handleServiceError(c, err)
 			return
 		}
+		s.resolveClientToolGroups(client)
 		c.JSON(http.StatusCreated, client)
 	}
 }
