@@ -64,6 +64,10 @@ Common flags:
   Comma-separated allow list of MCP server names. Example: `--allow "github,jira"`.
 </ParamField>
 
+<ParamField body="--allow-group" type="string">
+  Comma-separated list of tool groups the client is bound to. The client can access whichever servers currently contribute tools to those groups, so group changes apply without re-issuing the client token. Example: `--allow-group "development,support"`.
+</ParamField>
+
 <ParamField body="--access-token" type="string">
   Custom token for the client. If omitted, the server generates one and prints it once.
 </ParamField>
@@ -78,6 +82,9 @@ Examples:
 # Let mcpjungle generate the token
 mcpjungle create mcp-client claude-desktop --allow "github,jira"
 
+# Let the client follow a tool group instead of pinning server names
+mcpjungle create mcp-client claude-desktop --allow-group "development"
+
 # Supply your own token
 mcpjungle create mcp-client my-agent \
   --allow "github" \
@@ -91,6 +98,7 @@ Config file example:
   "name": "claude-desktop",
   "description": "Claude Desktop on Alice's machine",
   "allowed_servers": ["github", "jira"],
+  "allowed_tool_groups": ["development"],
   "access_token_ref": {
     "env": "CLAUDE_CLIENT_TOKEN"
   }

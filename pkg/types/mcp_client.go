@@ -12,6 +12,16 @@ type McpClient struct {
 
 	// AllowList is a list of MCP Servers that this client is allowed to access from MCPJungle.
 	AllowList []string `json:"allow_list"`
+
+	// AllowedToolGroups is a list of tool group names this client is bound to.
+	// Each group grants access to the MCP servers that currently contribute tools
+	// to it, so group changes apply without re-issuing the client's token.
+	AllowedToolGroups []string `json:"allowed_tool_groups,omitempty"`
+
+	// EffectiveAllowedServers is the set of MCP servers the client can currently
+	// access, derived from AllowList and AllowedToolGroups. It is computed by the
+	// server on demand and is read-only for clients.
+	EffectiveAllowedServers []string `json:"effective_allowed_servers,omitempty"`
 }
 
 // AccessTokenRef describes how to load a secret access token from an external source.
@@ -35,6 +45,11 @@ type McpClientConfig struct {
 	// AllowMcpServers is a list of MCP servers that this client is allowed to access.
 	// Use the wildcard operator "*" to allow access to all MCP servers in MCPJungle.
 	AllowMcpServers []string `json:"allowed_servers"`
+
+	// AllowedToolGroups is a list of tool groups that this client is bound to.
+	// The effective servers of those groups are allowed automatically, so group
+	// changes do not require updating the client.
+	AllowedToolGroups []string `json:"allowed_tool_groups,omitempty"`
 
 	// AccessToken allows you to provide a custom access token the client can use
 	// to authenticate with MCPJungle.

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -158,6 +159,32 @@ func (s *Server) requireServerMode(m model.ServerMode) gin.HandlerFunc {
 	}
 }
 
+// resolveClientToolGroups expands an MCP client's tool group bindings into the
+// set of MCP servers those groups currently grant.
+//
+// Bindings are re-resolved on every request so adding or removing tools/servers
+// in a group takes effect immediately, without re-issuing client credentials.
+// Bindings that cannot be resolved (unknown or deleted groups, no enabled tools)
+// grant no servers, so access fails closed.
+func (s *Server) resolveClientToolGroups(client *model.McpClient) {
+	client.EffectiveAllowedServers = nil
+
+	groups, err := client.GetAllowedToolGroups()
+	if err != nil {
+		log.Printf("[WARN] failed to decode allowed tool groups for MCP client %s: %v", client.Name, err)
+		return
+	}
+	if len(groups) == 0 || s.toolGroupService == nil {
+		return
+	}
+
+	var servers []string
+	for _, group := range groups {
+		servers = append(servers, s.toolGroupService.ResolveEffectiveServers(group)...)
+	}
+	client.EffectiveAllowedServers = servers
+}
+
 // checkAuthForMcpProxyAccess is middleware for MCP proxy that checks for a valid MCP client token
 // if the server is in enterprise mode.
 // In development mode, mcp clients do not require auth to access the MCP proxy.
@@ -196,6 +223,10 @@ func (s *Server) checkAuthForMcpProxyAccess() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid MCP client token"})
 			return
 		}
+
+		// Resolve tool group bindings on every request so group changes apply
+		// immediately to existing client tokens.
+		s.resolveClientToolGroups(client)
 
 		// inject the authenticated MCP client in context for the proxy to use
 		ctx = context.WithValue(c.Request.Context(), "client", client)

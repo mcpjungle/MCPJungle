@@ -84,6 +84,12 @@ func splitServerToolName(name string) (string, string, bool) {
 	return strings.Cut(name, serverToolNameSep)
 }
 
+// SplitServerToolName splits a canonical `<server>__<tool>` name into its server
+// and tool parts. It reports false when the name has no server prefix.
+func SplitServerToolName(name string) (string, string, bool) {
+	return splitServerToolName(name)
+}
+
 // mergeServerPromptNames combines the server name and prompt name into a single prompt name unique across the registry.
 func mergeServerPromptNames(s, p string) string {
 	return s + serverPromptNameSep + p
